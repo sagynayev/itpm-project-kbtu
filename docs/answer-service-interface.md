@@ -39,5 +39,12 @@ The service returns:
 
 Valid `status` values are `answered`, `no_source`, `blocked`, and `error`. If no sufficiently relevant official clause exists, the service must return `no_source` and empty answer fields. It must not generate a legal answer from model memory.
 
-For Sprint 1, `ExtractiveAnswerService` returns a selected official clause with a deterministic explanation and leaves `guardrail` as `not_evaluated`. Sprint 2 may replace it with RAG, but it must keep the response contract stable.
+`GroundedAnswerService` first retrieves one official clause and only then asks OpenAI to explain that clause. The model uses a strict JSON schema and must return a continuous verbatim quote from the retrieved text. The generated answer is accepted only after the source-only grounding guardrail passes. If the API key is absent, the request fails, the schema is invalid, or the quote cannot be verified, the service falls back to `ExtractiveAnswerService` while preserving the response contract.
+
+Runtime configuration:
+
+- `OPENAI_API_KEY` — optional secret; enables generation when present;
+- `OPENAI_MODEL` — defaults to `gpt-6-luna`;
+- `OPENAI_TIMEOUT_SECONDS` — defaults to `20`;
+- `OPENAI_MAX_OUTPUT_TOKENS` — defaults to `600`.
 

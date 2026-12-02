@@ -1,0 +1,111 @@
+import json
+from datetime import date
+from types import SimpleNamespace
+
+from django.test import TestCase, override_settings
+
+from pdd.models import LawReference
+from pdd.services.answer_service import (
+    AnswerRequest,
+    GroundedAnswerService,
+    OpenAIAnswerGenerator,
+)
+
+
+class FakeResponses:
+    def __init__(self, payload):
+        self.payload = payload
+        self.calls = []
+
+    def create(self, **kwargs):
+        self.calls.append(kwargs)
+        return SimpleNamespace(output_text=json.dumps(self.payload, ensure_ascii=False))
+
+
+class FakeClient:
+    def __init__(self, payload):
+        self.responses = FakeResponses(payload)
+
+
+@override_settings(
+    OPENAI_API_KEY="test-key",
+    OPENAI_MODEL="gpt-6-luna",
+    PDD_RETRIEVAL_MIN_SCORE=0.1,
+)
+class OpenAIAnswerServiceTests(TestCase):
+    def setUp(self):
+        self.reference = LawReference.objects.create(
+            article_number="demo-ai",
+            title="Глава 14. Пешеходные переходы",
+            text=(
+                "Водитель обязан уступить дорогу пешеходам, переходящим проезжую часть "
+                "по нерегулируемому пешеходному переходу."
+            ),
+            source_url="https://old.adilet.zan.kz/rus/docs/V2300033003#demo-ai",
+            last_updated=date(2026, 1, 1),
+        )
+        self.request = AnswerRequest(
+            question="Нужно ли уступать пешеходу на переходе?",
+            user_id=1,
+        )
+
+    def test_uses_structured_grounded_generation(self):
+        client = FakeClient(
+            {
+                "status": "answered",
+                "short_answer": "Водитель обязан уступить дорогу пешеходам.",
+                "explanation": (
+                    "Это относится к пешеходам, переходящим проезжую часть "
+                    "по нерегулируемому пешеходному переходу."
+                ),
+                "supporting_quote": self.reference.text,
+            }
+        )
+        service = GroundedAnswerService(OpenAIAnswerGenerator(client=client))
+
+        result = service.answer(self.request)
+
+        self.assertEqual(result.status, "answered")
+        self.assertEqual(result.guardrail_decision, "allow")
+        self.assertIn("обязан уступить", result.short_answer)
+        call = client.responses.calls[0]
+        self.assertEqual(call["model"], "gpt-6-luna")
+        self.assertFalse(call["store"])
+        self.assertEqual(call["text"]["format"]["type"], "json_schema")
+
+    def test_unverified_generation_falls_back_to_source_text(self):
+        client = FakeClient(
+            {
+                "status": "answered",
+                "short_answer": "Можно ехать без ограничений.",
+                "explanation": "Так безопаснее и быстрее.",
+                "supporting_quote": "Этой цитаты нет в официальном пункте.",
+            }
+        )
+        service = GroundedAnswerService(OpenAIAnswerGenerator(client=client))
+
+        result = service.answer(self.request)
+
+        self.assertEqual(result.status, "answered")
+        self.assertEqual(result.attempts, 2)
+        self.assertIn("Водитель обязан уступить", result.short_answer)
+
+
+@override_settings(OPENAI_API_KEY="", PDD_RETRIEVAL_MIN_SCORE=0.1)
+class OpenAIFallbackTests(TestCase):
+    def test_missing_key_keeps_deterministic_answer_available(self):
+        reference = LawReference.objects.create(
+            article_number="fallback",
+            title="Глава 12. Остановка",
+            text="Остановка запрещается в указанном официальном месте.",
+            source_url="https://old.adilet.zan.kz/rus/docs/V2300033003#fallback",
+            last_updated=date(2026, 1, 1),
+        )
+
+        result = GroundedAnswerService().answer(
+            AnswerRequest(question="Где запрещается остановка?", user_id=1)
+        )
+
+        self.assertEqual(result.status, "answered")
+        self.assertEqual(result.official_clause, reference)
+        self.assertIn("без пересказа модели", result.explanation)

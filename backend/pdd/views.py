@@ -16,7 +16,7 @@ from .serializers import (
     RegisterSerializer,
     LearnerProfileSerializer,
 )
-from .services.answer_service import AnswerRequest, ExtractiveAnswerService
+from .services.answer_service import AnswerRequest, GroundedAnswerService
 
 
 class HealthAPIView(APIView):
@@ -90,7 +90,7 @@ class AnswerFeedbackAPIView(APIView):
 
 
 class QuestionAPIView(APIView):
-    service_class = ExtractiveAnswerService
+    service_class = GroundedAnswerService
 
     @transaction.atomic
     def post(self, request):

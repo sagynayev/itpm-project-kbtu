@@ -18,7 +18,8 @@ class GuardrailResult:
 class GroundingGuardrail:
     """Block answers that cannot be traced to a trusted official clause."""
 
-    threshold = 0.25
+    def __init__(self, threshold: float = 0.25):
+        self.threshold = threshold
 
     def evaluate(self, answer: str, reference: LawReference | None) -> GuardrailResult:
         reasons: list[str] = []
