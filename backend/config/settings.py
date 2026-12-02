@@ -124,6 +124,9 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticated",
     ],
+    "DEFAULT_THROTTLE_RATES": {
+        "questions": os.getenv("PDD_QUESTION_RATE", "60/hour"),
+    },
 }
 
 CORS_ALLOWED_ORIGINS = [
@@ -139,12 +142,28 @@ CSRF_TRUSTED_ORIGINS = [
 ]
 
 PDD_RETRIEVAL_MIN_SCORE = float(os.getenv("PDD_RETRIEVAL_MIN_SCORE", "0.34"))
+PDD_HYBRID_MIN_SCORE = float(os.getenv("PDD_HYBRID_MIN_SCORE", "0.40"))
+PDD_SEMANTIC_CACHE_MIN_SIMILARITY = float(
+    os.getenv("PDD_SEMANTIC_CACHE_MIN_SIMILARITY", "0.965")
+)
+PDD_CACHE_TTL_SECONDS = int(os.getenv("PDD_CACHE_TTL_SECONDS", "2592000"))
+PDD_FALLBACK_CACHE_TTL_SECONDS = int(
+    os.getenv("PDD_FALLBACK_CACHE_TTL_SECONDS", "300")
+)
+PDD_NO_SOURCE_CACHE_TTL_SECONDS = int(
+    os.getenv("PDD_NO_SOURCE_CACHE_TTL_SECONDS", "86400")
+)
+PDD_PIPELINE_VERSION = os.getenv("PDD_PIPELINE_VERSION", "hybrid-rag-v1").strip()
 PDD_GENERATED_MAX_UNSUPPORTED_RATIO = float(
     os.getenv("PDD_GENERATED_MAX_UNSUPPORTED_RATIO", "0.42")
 )
 
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-6-luna").strip()
+OPENAI_EMBEDDING_MODEL = os.getenv(
+    "OPENAI_EMBEDDING_MODEL", "text-embedding-3-small"
+).strip()
+OPENAI_EMBEDDING_DIMENSIONS = int(os.getenv("OPENAI_EMBEDDING_DIMENSIONS", "768"))
 OPENAI_TIMEOUT_SECONDS = float(os.getenv("OPENAI_TIMEOUT_SECONDS", "20"))
 OPENAI_MAX_OUTPUT_TOKENS = int(os.getenv("OPENAI_MAX_OUTPUT_TOKENS", "600"))
 

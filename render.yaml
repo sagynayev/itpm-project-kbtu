@@ -22,12 +22,30 @@ services:
         value: https://*.onrender.com
       - key: PDD_RETRIEVAL_MIN_SCORE
         value: "0.34"
+      - key: PDD_HYBRID_MIN_SCORE
+        value: "0.40"
+      - key: PDD_SEMANTIC_CACHE_MIN_SIMILARITY
+        value: "0.965"
+      - key: PDD_CACHE_TTL_SECONDS
+        value: "2592000"
+      - key: PDD_FALLBACK_CACHE_TTL_SECONDS
+        value: "300"
+      - key: PDD_NO_SOURCE_CACHE_TTL_SECONDS
+        value: "86400"
+      - key: PDD_PIPELINE_VERSION
+        value: hybrid-rag-v1
+      - key: PDD_QUESTION_RATE
+        value: 60/hour
       - key: PDD_GENERATED_MAX_UNSUPPORTED_RATIO
         value: "0.42"
       - key: OPENAI_API_KEY
         sync: false
       - key: OPENAI_MODEL
         value: gpt-6-luna
+      - key: OPENAI_EMBEDDING_MODEL
+        value: text-embedding-3-small
+      - key: OPENAI_EMBEDDING_DIMENSIONS
+        value: "768"
       - key: OPENAI_TIMEOUT_SECONDS
         value: "20"
       - key: OPENAI_MAX_OUTPUT_TOKENS

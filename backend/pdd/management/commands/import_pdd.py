@@ -17,6 +17,11 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("path", type=Path)
         parser.add_argument("--report", type=Path)
+        parser.add_argument(
+            "--prune",
+            action="store_true",
+            help="Mark database clauses missing from this snapshot as inactive.",
+        )
 
     def handle(self, *args, **options):
         path: Path = options["path"]
@@ -25,6 +30,7 @@ class Command(BaseCommand):
             raise CommandError(f"Input file does not exist: {path}")
 
         report = {"source": str(path), "created": 0, "updated": 0, "skipped": []}
+        imported_keys: set[tuple[str, str, str]] = set()
         with path.open("r", encoding="utf-8") as source:
             for line_number, raw_line in enumerate(source, start=1):
                 raw_line = raw_line.strip()
@@ -43,20 +49,37 @@ class Command(BaseCommand):
                         text.encode("utf-8")
                     ).hexdigest()
                     _, created = LawReference.objects.update_or_create(
-                        article_number=str(payload["article_number"]).strip(),
-                        paragraph=str(payload.get("paragraph", "")).strip(),
-                        language=str(payload.get("language", "ru")).strip(),
+                        article_number=(article_number := str(payload["article_number"]).strip()),
+                        paragraph=(paragraph := str(payload.get("paragraph", "")).strip()),
+                        language=(language := str(payload.get("language", "ru")).strip()),
                         defaults={
                             "title": str(payload["title"]).strip(),
                             "text": text,
                             "source_url": str(payload["source_url"]).strip(),
                             "last_updated": last_updated,
                             "source_hash": source_hash,
+                            "is_active": True,
                         },
                     )
+                    imported_keys.add((article_number, paragraph, language))
                     report["created" if created else "updated"] += 1
                 except (json.JSONDecodeError, TypeError, ValueError) as exc:
                     report["skipped"].append({"line": line_number, "reason": str(exc)})
+
+        if options["prune"] and not report["skipped"]:
+            stale_ids = [
+                reference.pk
+                for reference in LawReference.objects.filter(is_active=True).only(
+                    "pk", "article_number", "paragraph", "language"
+                )
+                if (reference.article_number, reference.paragraph, reference.language)
+                not in imported_keys
+            ]
+            report["deactivated"] = LawReference.objects.filter(pk__in=stale_ids).update(
+                is_active=False
+            )
+        else:
+            report["deactivated"] = 0
 
         if report_path:
             report_path.parent.mkdir(parents=True, exist_ok=True)
@@ -68,7 +91,7 @@ class Command(BaseCommand):
         self.stdout.write(
             self.style.SUCCESS(
                 f"Created {report['created']}, updated {report['updated']}, "
-                f"skipped {len(report['skipped'])}."
+                f"skipped {len(report['skipped'])}, deactivated {report['deactivated']}."
             )
         )
 

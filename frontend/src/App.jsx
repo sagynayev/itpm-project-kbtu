@@ -179,6 +179,7 @@ function AnswerView({ item, token }) {
   const [sourceOpen, setSourceOpen] = useState(false);
   const [rated, setRated] = useState(null);
   const { answer, question } = item;
+  const originLabels = { generated: "AI по источнику", exact_cache: "точный cache hit", semantic_cache: "семантический cache hit", extractive: "официальный текст" };
   async function rate(helpful) { setRated(helpful); try { await sendFeedback(token, answer.id, helpful); } catch { setRated(null); } }
 
   if (answer.status === "no_source") return <article className="empty-result"><span className="empty-icon">?</span><p className="eyebrow">Источник не найден</p><h2>{question}</h2><p>{answer.explanation}</p><small>Добавьте дорожный объект, манёвр и участников ситуации.</small></article>;
@@ -186,7 +187,7 @@ function AnswerView({ item, token }) {
 
   return (
     <article className="answer-view">
-      <div className="answer-topline"><span><ShieldIcon /> Проверено официальным источником</span><b>Совпадение {Math.round(answer.retrieval_score * 100)}%</b></div>
+      <div className="answer-topline"><span><ShieldIcon /> Проверено официальным источником</span><b>{originLabels[answer.response_origin] || "официальный ответ"} · совпадение {Math.round(answer.retrieval_score * 100)}%</b></div>
       <div className="question-card"><small>Ваш вопрос</small><h2>{question}</h2></div>
       <section className="answer-card"><div className="answer-card-head"><span className="ai-mark"><SparkIcon /></span><div><small>Ответ по официальному пункту</small><b>PDD Check</b></div></div><h3>{answer.short_answer}</h3><p>{answer.explanation}</p></section>
       <button className="source-toggle" type="button" onClick={() => setSourceOpen(!sourceOpen)}><div><small>Официальный источник</small><strong>Пункт {answer.official_clause.article_number} · {answer.official_clause.title}</strong></div><span>{sourceOpen ? "−" : "+"}</span></button>

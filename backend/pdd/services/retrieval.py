@@ -1,8 +1,11 @@
 import re
 from collections import Counter
 from dataclasses import dataclass
-from math import log
-from typing import Iterable
+from math import log, sqrt
+from typing import Iterable, Sequence
+
+from django.db import connection
+from pgvector.django import CosineDistance
 
 from pdd.models import LawReference
 
@@ -14,6 +17,9 @@ OUT_OF_SCOPE_PATTERNS = (
     re.compile(r"\bсколько\b.*\bштраф", re.IGNORECASE),
     re.compile(r"\bкак\s+(?:быстрее\s+)?получить\b.*\bудостоверен", re.IGNORECASE),
     re.compile(r"\bстоимост\w*\b.*\bэкзамен", re.IGNORECASE),
+    re.compile(r"^\s*(?:привет|здравствуй(?:те)?|добрый\s+(?:день|вечер|утро))[!.?\s]*$", re.IGNORECASE),
+    re.compile(r"^\s*(?:спасибо|благодарю|пока|до\s+свидания)[!.?\s]*$", re.IGNORECASE),
+    re.compile(r"^\s*(?:кто\s+ты|что\s+ты\s+умеешь|расскажи\s+(?:анекдот|шутку))[!.?\s]*$", re.IGNORECASE),
 )
 CHAPTER_HINTS = (
     (re.compile(r"светофор|стоп[- ]?лини", re.IGNORECASE), "Глава 5."),
@@ -74,6 +80,8 @@ def tokenize(value: str) -> set[str]:
 class RetrievalMatch:
     reference: LawReference
     score: float
+    lexical_score: float = 0.0
+    semantic_score: float = 0.0
 
 
 def rank_references(question: str, references: Iterable[LawReference]) -> list[RetrievalMatch]:
@@ -128,4 +136,111 @@ def rank_references(question: str, references: Iterable[LawReference]) -> list[R
         matches.append(RetrievalMatch(reference=reference, score=score))
 
     return sorted(matches, key=lambda match: (-match.score, match.reference.pk))
+
+
+def hybrid_rank_references(
+    question: str,
+    references: Iterable[LawReference],
+    query_embedding: Sequence[float] | None,
+    candidate_limit: int = 24,
+) -> list[RetrievalMatch]:
+    """Fuse lexical and vector candidates, then rerank without another LLM call."""
+    reference_list = list(references)
+    lexical = rank_references(question, reference_list)
+    if query_embedding is None:
+        return [
+            RetrievalMatch(item.reference, item.score, lexical_score=item.score)
+            for item in lexical
+        ]
+
+    semantic = _semantic_matches(reference_list, query_embedding, candidate_limit)
+    lexical_candidates = lexical[:candidate_limit]
+    lexical_by_id = {item.reference.pk: item for item in lexical_candidates}
+    semantic_by_id = {item.reference.pk: item for item in semantic}
+    lexical_rank = {item.reference.pk: rank for rank, item in enumerate(lexical_candidates, 1)}
+    semantic_rank = {item.reference.pk: rank for rank, item in enumerate(semantic, 1)}
+    reference_by_id = {
+        item.reference.pk: item.reference for item in lexical_candidates + semantic
+    }
+
+    reranked = []
+    for reference_id, reference in reference_by_id.items():
+        lexical_score = lexical_by_id.get(reference_id, RetrievalMatch(reference, 0)).score
+        semantic_score = semantic_by_id.get(reference_id, RetrievalMatch(reference, 0)).score
+        lexical_rrf = (
+            61 / (60 + lexical_rank[reference_id]) if reference_id in lexical_rank else 0
+        )
+        semantic_rrf = (
+            61 / (60 + semantic_rank[reference_id]) if reference_id in semantic_rank else 0
+        )
+        reciprocal_rank_score = (lexical_rrf + semantic_rrf) / 2
+        score = min(
+            1.0,
+            semantic_score * 0.56 + lexical_score * 0.34 + reciprocal_rank_score * 0.10,
+        )
+        reranked.append(
+            RetrievalMatch(
+                reference=reference,
+                score=score,
+                lexical_score=lexical_score,
+                semantic_score=semantic_score,
+            )
+        )
+    return sorted(reranked, key=lambda item: (-item.score, item.reference.pk))
+
+
+def is_out_of_scope(question: str) -> bool:
+    return any(pattern.search(question) for pattern in OUT_OF_SCOPE_PATTERNS)
+
+
+def _semantic_matches(
+    references: list[LawReference],
+    query_embedding: Sequence[float],
+    limit: int,
+) -> list[RetrievalMatch]:
+    embedded = [
+        reference
+        for reference in references
+        if reference.embedding is not None
+        and reference.embedded_source_hash == reference.source_hash
+    ]
+    if not embedded:
+        return []
+    if connection.vendor == "postgresql":
+        ids = [reference.pk for reference in embedded]
+        queryset = (
+            LawReference.objects.filter(pk__in=ids)
+            .annotate(distance=CosineDistance("embedding", query_embedding))
+            .order_by("distance")[:limit]
+        )
+        return [
+            RetrievalMatch(
+                reference=reference,
+                score=max(0.0, min(1.0, 1 - float(reference.distance))),
+                semantic_score=max(0.0, min(1.0, 1 - float(reference.distance))),
+            )
+            for reference in queryset
+        ]
+
+    matches = [
+        RetrievalMatch(
+            reference=reference,
+            score=_cosine_similarity(reference.embedding, query_embedding),
+            semantic_score=_cosine_similarity(reference.embedding, query_embedding),
+        )
+        for reference in embedded
+    ]
+    return sorted(matches, key=lambda item: (-item.score, item.reference.pk))[:limit]
+
+
+def _cosine_similarity(first: Sequence[float], second: Sequence[float]) -> float:
+    left = [float(value) for value in first]
+    right = [float(value) for value in second]
+    if len(left) != len(right) or not left:
+        return 0.0
+    dot = sum(a * b for a, b in zip(left, right))
+    denominator = sqrt(sum(value * value for value in left)) * sqrt(
+        sum(value * value for value in right)
+    )
+    return dot / denominator if denominator else 0.0
 

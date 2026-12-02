@@ -22,7 +22,9 @@ jobs:
         working-directory: backend
       - run: python manage.py migrate --noinput
         working-directory: backend
-      - run: python manage.py import_pdd ../data/pdd_official_ru.jsonl
+      - run: python manage.py import_pdd ../data/pdd_official_ru.jsonl --prune
+        working-directory: backend
+      - run: python manage.py audit_knowledge_base
         working-directory: backend
       - run: python manage.py evaluate_retrieval ../evaluation/questions.csv
         working-directory: backend

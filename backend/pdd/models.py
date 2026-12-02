@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.db import models
+from pgvector.django import VectorField
 
 
 class LearnerProfile(models.Model):
@@ -34,6 +35,10 @@ class LawReference(models.Model):
     source_url = models.URLField(max_length=500)
     last_updated = models.DateField()
     source_hash = models.CharField(max_length=64, blank=True, default="")
+    is_active = models.BooleanField(default=True, db_index=True)
+    embedding = VectorField(dimensions=768, null=True, blank=True)
+    embedding_model = models.CharField(max_length=100, blank=True, default="")
+    embedded_source_hash = models.CharField(max_length=64, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -71,6 +76,12 @@ class Answer(models.Model):
         BLOCKED = "blocked", "Blocked"
         ERROR = "error", "Error"
 
+    class ResponseOrigin(models.TextChoices):
+        EXTRACTIVE = "extractive", "Extractive fallback"
+        GENERATED = "generated", "OpenAI generated"
+        EXACT_CACHE = "exact_cache", "Exact cache"
+        SEMANTIC_CACHE = "semantic_cache", "Semantic cache"
+
     question = models.OneToOneField(
         Question,
         on_delete=models.CASCADE,
@@ -87,6 +98,11 @@ class Answer(models.Model):
         related_name="answers",
     )
     retrieval_score = models.FloatField(default=0)
+    response_origin = models.CharField(
+        max_length=20,
+        choices=ResponseOrigin.choices,
+        default=ResponseOrigin.EXTRACTIVE,
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
 
@@ -122,4 +138,54 @@ class AnswerFeedback(models.Model):
     helpful = models.BooleanField()
     comment = models.CharField(max_length=500, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
+
+
+class AnswerCache(models.Model):
+    question_hash = models.CharField(max_length=64)
+    normalized_question = models.TextField()
+    language = models.CharField(max_length=8, default="ru")
+    experience_level = models.CharField(max_length=20, default="novice")
+    pipeline_version = models.CharField(max_length=64)
+    query_embedding = VectorField(dimensions=768, null=True, blank=True)
+    embedding_model = models.CharField(max_length=100, blank=True, default="")
+    status = models.CharField(max_length=20, choices=Answer.Status.choices)
+    short_answer = models.TextField(blank=True, default="")
+    explanation = models.TextField(blank=True, default="")
+    law_reference = models.ForeignKey(
+        LawReference,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="cached_answers",
+    )
+    source_hash = models.CharField(max_length=64, blank=True, default="")
+    retrieval_score = models.FloatField(default=0)
+    guardrail_decision = models.CharField(max_length=20, default="not_evaluated")
+    guardrail_risk_score = models.FloatField(null=True, blank=True)
+    generation_model = models.CharField(max_length=100, blank=True, default="")
+    hit_count = models.PositiveIntegerField(default=0)
+    expires_at = models.DateTimeField()
+    last_hit_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=[
+                    "question_hash",
+                    "language",
+                    "experience_level",
+                    "pipeline_version",
+                ],
+                name="unique_answer_cache_key",
+            )
+        ]
+        indexes = [
+            models.Index(fields=["expires_at"], name="pdd_cache_expires_idx"),
+            models.Index(
+                fields=["language", "experience_level", "pipeline_version"],
+                name="pdd_cache_scope_idx",
+            ),
+        ]
 

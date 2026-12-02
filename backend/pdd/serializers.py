@@ -63,6 +63,7 @@ class AnswerSerializer(serializers.ModelSerializer):
             "explanation",
             "official_clause",
             "retrieval_score",
+            "response_origin",
             "guardrail",
         )
 

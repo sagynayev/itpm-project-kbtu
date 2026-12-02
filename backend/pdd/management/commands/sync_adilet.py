@@ -116,6 +116,11 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("--output", type=Path, help="Optional UTF-8 JSONL snapshot path.")
         parser.add_argument("--no-import", action="store_true", help="Create snapshot without database import.")
+        parser.add_argument(
+            "--prune",
+            action="store_true",
+            help="Mark clauses missing from the fetched official act as inactive.",
+        )
         parser.add_argument("--url", default=ADILET_URL)
 
     def handle(self, *args, **options):
@@ -134,9 +139,10 @@ class Command(BaseCommand):
                     target.write(json.dumps(item, ensure_ascii=False) + "\n")
 
         created = updated = 0
+        imported_ids = []
         if not options["no_import"]:
             for item in prepared:
-                _, was_created = LawReference.objects.update_or_create(
+                reference, was_created = LawReference.objects.update_or_create(
                     article_number=item["article_number"],
                     paragraph=item["paragraph"],
                     language=item["language"],
@@ -146,12 +152,18 @@ class Command(BaseCommand):
                         "source_url": item["source_url"],
                         "last_updated": effective_date,
                         "source_hash": item["source_hash"],
+                        "is_active": True,
                     },
                 )
+                imported_ids.append(reference.pk)
                 if was_created:
                     created += 1
                 else:
                     updated += 1
+            if options["prune"]:
+                LawReference.objects.filter(language="ru", is_active=True).exclude(
+                    pk__in=imported_ids
+                ).update(is_active=False)
 
         self.stdout.write(
             self.style.SUCCESS(

@@ -1,13 +1,14 @@
 from django.contrib.auth import authenticate
 from django.db import transaction
-from django.db.models import Max
+from django.db.models import Max, Sum
 from rest_framework import status
 from rest_framework.authtoken.models import Token
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
-from .models import Answer, GuardrailLog, LawReference, LearnerProfile, Question
+from .models import Answer, AnswerCache, GuardrailLog, LawReference, LearnerProfile, Question
 from .serializers import (
     AnswerSerializer,
     AnswerFeedbackSerializer,
@@ -30,14 +31,19 @@ class PublicStatsAPIView(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request):
-        references = LawReference.objects.all()
+        references = LawReference.objects.filter(is_active=True)
+        cache = AnswerCache.objects.all()
         return Response(
             {
                 "clauses": references.count(),
+                "embedded_clauses": references.filter(embedding__isnull=False).count(),
+                "cache_entries": cache.count(),
+                "cache_hits": cache.aggregate(value=Sum("hit_count"))["value"] or 0,
                 "source": "ИПС Әділет",
                 "source_url": "https://old.adilet.zan.kz/rus/docs/V2300033003",
                 "last_updated": references.aggregate(value=Max("last_updated"))["value"],
                 "guardrail_mode": "official-source-only",
+                "retrieval_mode": "hybrid-pgvector",
             }
         )
 
@@ -91,13 +97,13 @@ class AnswerFeedbackAPIView(APIView):
 
 class QuestionAPIView(APIView):
     service_class = GroundedAnswerService
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "questions"
 
-    @transaction.atomic
     def post(self, request):
         serializer = AskQuestionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         text = serializer.validated_data["question"]
-        question = Question.objects.create(user=request.user, text=text)
         profile, _ = LearnerProfile.objects.get_or_create(user=request.user)
 
         result = self.service_class().answer(
@@ -107,20 +113,23 @@ class QuestionAPIView(APIView):
                 experience_level=profile.experience_level,
             )
         )
-        answer = Answer.objects.create(
-            question=question,
-            status=result.status,
-            short_answer=result.short_answer,
-            explanation=result.explanation,
-            law_reference=result.official_clause,
-            retrieval_score=result.retrieval_score,
-        )
-        GuardrailLog.objects.create(
-            answer=answer,
-            decision=result.guardrail_decision,
-            risk_score=result.guardrail_risk_score,
-            attempts=result.attempts,
-        )
+        with transaction.atomic():
+            question = Question.objects.create(user=request.user, text=text)
+            answer = Answer.objects.create(
+                question=question,
+                status=result.status,
+                short_answer=result.short_answer,
+                explanation=result.explanation,
+                law_reference=result.official_clause,
+                retrieval_score=result.retrieval_score,
+                response_origin=result.origin,
+            )
+            GuardrailLog.objects.create(
+                answer=answer,
+                decision=result.guardrail_decision,
+                risk_score=result.guardrail_risk_score,
+                attempts=result.attempts,
+            )
         return Response(AnswerSerializer(answer).data, status=status.HTTP_201_CREATED)
 
     def get(self, request):
