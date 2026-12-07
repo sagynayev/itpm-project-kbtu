@@ -26,8 +26,9 @@ class CountingGenerator:
     def __init__(self):
         self.calls = 0
 
-    def generate(self, request, reference):
+    def generate(self, request, references):
         self.calls += 1
+        reference = references[0]
         return GeneratedAnswer(
             status="answered",
             short_answer="Водитель обязан уступить дорогу пешеходам.",

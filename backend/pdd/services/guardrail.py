@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from collections.abc import Sequence
 from urllib.parse import urlparse
 
 from pdd.models import LawReference
@@ -21,17 +22,30 @@ class GroundingGuardrail:
     def __init__(self, threshold: float = 0.25):
         self.threshold = threshold
 
-    def evaluate(self, answer: str, reference: LawReference | None) -> GuardrailResult:
+    def evaluate(
+        self,
+        answer: str,
+        reference: LawReference | Sequence[LawReference] | None,
+    ) -> GuardrailResult:
         reasons: list[str] = []
         if reference is None:
             return GuardrailResult("block", 1.0, ("missing_reference",))
 
-        source_host = (urlparse(reference.source_url).hostname or "").lower()
-        if source_host not in TRUSTED_SOURCE_HOSTS:
+        references = (
+            list(reference)
+            if isinstance(reference, Sequence) and not isinstance(reference, LawReference)
+            else [reference]
+        )
+        if not references:
+            return GuardrailResult("block", 1.0, ("missing_reference",))
+        source_hosts = {
+            (urlparse(item.source_url).hostname or "").lower() for item in references
+        }
+        if any(host not in TRUSTED_SOURCE_HOSTS for host in source_hosts):
             reasons.append("untrusted_source")
 
         answer_tokens = tokenize(answer)
-        source_tokens = tokenize(reference.text)
+        source_tokens = set().union(*(tokenize(item.text) for item in references))
         unsupported = answer_tokens - source_tokens
         unsupported_ratio = len(unsupported) / max(len(answer_tokens), 1)
         if unsupported_ratio > self.threshold:

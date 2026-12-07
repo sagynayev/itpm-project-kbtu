@@ -1,4 +1,5 @@
 from django.contrib.auth import authenticate
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Max, Sum
 from rest_framework import status
@@ -44,6 +45,7 @@ class PublicStatsAPIView(APIView):
                 "last_updated": references.aggregate(value=Max("last_updated"))["value"],
                 "guardrail_mode": "official-source-only",
                 "retrieval_mode": "hybrid-pgvector",
+                "pipeline_version": settings.PDD_PIPELINE_VERSION,
             }
         )
 

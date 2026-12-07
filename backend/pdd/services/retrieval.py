@@ -22,12 +22,22 @@ OUT_OF_SCOPE_PATTERNS = (
     re.compile(r"^\s*(?:кто\s+ты|что\s+ты\s+умеешь|расскажи\s+(?:анекдот|шутку))[!.?\s]*$", re.IGNORECASE),
 )
 CHAPTER_HINTS = (
-    (re.compile(r"светофор|стоп[- ]?лини", re.IGNORECASE), "Глава 5."),
+    (
+        re.compile(
+            r"светофор|стоп[- ]?лини|(?:красн|зел[её]н|желт)\w*\s+сигнал|"
+            r"(?:на|при)\s+красн\w*|дополнительн\w*\s+секц|зел[её]н\w*\s+стрелк",
+            re.IGNORECASE,
+        ),
+        "Глава 5.",
+    ),
     (re.compile(r"аварийн", re.IGNORECASE), "Глава 7."),
     (re.compile(r"автобус|маршрутн", re.IGNORECASE), "Глава 18."),
     (re.compile(r"обгон", re.IGNORECASE), "Глава 11."),
-    (re.compile(r"парков|стоянк|остановк.*стоянк|стоянк.*остановк", re.IGNORECASE), "Глава 12."),
     (re.compile(r"железнодорож|переезд", re.IGNORECASE), "Глава 15."),
+    (
+        re.compile(r"парков|стоянк|останов(?:к|ит|лен|иться|иться|ка)", re.IGNORECASE),
+        "Глава 12.",
+    ),
     (re.compile(r"автомагистрал", re.IGNORECASE), "Глава 16."),
     (re.compile(r"жилой зон|жилая зон", re.IGNORECASE), "Глава 17."),
     (re.compile(r"развор|перестро|задн\w* ход|сигнал поворот|маневр", re.IGNORECASE), "Глава 8."),
@@ -44,6 +54,29 @@ CHAPTER_HINTS = (
     (re.compile(r"опорно-двигатель|инвалидн\w* коляск", re.IGNORECASE), "Глава 25."),
     (re.compile(r"колонн.*видимост|видимост.*колонн", re.IGNORECASE), "Глава 26."),
     (re.compile(r"беспилот", re.IGNORECASE), "Глава 27."),
+)
+
+INTENT_BOOSTS = (
+    (
+        re.compile(r"(?:на|при)\s+красн\w*|красн\w*\s+сигнал", re.IGNORECASE),
+        re.compile(r"красн\w*\s+сигнал.*запрещ|зел[её]н\w*\s+стрелк.*дополнительн", re.IGNORECASE),
+        0.24,
+    ),
+    (
+        re.compile(r"нерегулируем\w*\s+перекр|перекр.*(?:равнознач|главн|второстеп)", re.IGNORECASE),
+        re.compile(r"перекрестке\s+(?:неравнозначных|равнозначных)|главной\s+дорог|приближающимся\s+справа", re.IGNORECASE),
+        0.22,
+    ),
+    (
+        re.compile(r"(?:где|мест).*запрещ.*останов|останов.*(?:возле|у|рядом).*перекр", re.IGNORECASE),
+        re.compile(r"остановка\s+запрещается|ближе\s+тридцати\s+метров|на\s+пересечении\s+проезжих", re.IGNORECASE),
+        0.22,
+    ),
+    (
+        re.compile(r"пешеход\w*\s+переход|перед\s+переход", re.IGNORECASE),
+        re.compile(r"пешеход\w*\s+переход|уступает\s+дорогу\s+пешеход", re.IGNORECASE),
+        0.18,
+    ),
 )
 STOP_WORDS = {
     "как", "что", "где", "кто", "когда", "какой", "какая", "какие", "это", "или",
@@ -130,6 +163,7 @@ def rank_references(question: str, references: Iterable[LawReference]) -> list[R
         score = body_recall + title_recall * 0.22
         if chapter_hint:
             score += 0.22
+        score += _intent_boost(question, reference)
         if PRIMARY_CLAUSE_RE.match(reference.text):
             score += 0.035
         score = min(1.0, score)
@@ -176,7 +210,10 @@ def hybrid_rank_references(
         reciprocal_rank_score = (lexical_rrf + semantic_rrf) / 2
         score = min(
             1.0,
-            semantic_score * 0.56 + lexical_score * 0.34 + reciprocal_rank_score * 0.10,
+            semantic_score * 0.54
+            + lexical_score * 0.32
+            + reciprocal_rank_score * 0.08
+            + _intent_boost(question, reference),
         )
         reranked.append(
             RetrievalMatch(
@@ -191,6 +228,15 @@ def hybrid_rank_references(
 
 def is_out_of_scope(question: str) -> bool:
     return any(pattern.search(question) for pattern in OUT_OF_SCOPE_PATTERNS)
+
+
+def _intent_boost(question: str, reference: LawReference) -> float:
+    searchable = f"{reference.title} {reference.text}"
+    return sum(
+        boost
+        for question_pattern, source_pattern, boost in INTENT_BOOSTS
+        if question_pattern.search(question) and source_pattern.search(searchable)
+    )
 
 
 def _semantic_matches(

@@ -33,7 +33,7 @@ services:
       - key: PDD_NO_SOURCE_CACHE_TTL_SECONDS
         value: "86400"
       - key: PDD_PIPELINE_VERSION
-        value: hybrid-rag-v1
+        value: hybrid-rag-v2
       - key: PDD_QUESTION_RATE
         value: 60/hour
       - key: PDD_GENERATED_MAX_UNSUPPORTED_RATIO

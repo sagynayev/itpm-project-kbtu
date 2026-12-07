@@ -37,3 +37,72 @@ class RetrievalTests(TestCase):
 
         self.assertEqual(matches, [])
 
+    def test_red_signal_intent_is_routed_to_traffic_lights(self):
+        red_signal = LawReference.objects.create(
+            article_number="24",
+            title="Глава 5. Сигналы светофора и регулировщика",
+            text="Красный сигнал запрещает движение.",
+            source_url="https://example.test/red",
+            last_updated=date(2026, 1, 1),
+        )
+        LawReference.objects.create(
+            article_number="57",
+            title="Глава 8. Маневрирование",
+            text="Водитель, намеревающийся повернуть, занимает соответствующую полосу.",
+            source_url="https://example.test/turn",
+            last_updated=date(2026, 1, 1),
+        )
+
+        matches = rank_references("Можно ли повернуть на красный?", LawReference.objects.all())
+
+        self.assertEqual(matches[0].reference, red_signal)
+
+    def test_stopping_near_intersection_is_routed_to_stopping_chapter(self):
+        stopping = LawReference.objects.create(
+            article_number="87",
+            title="Глава 12. Остановка и стоянка",
+            text="Остановка запрещается ближе тридцати метров от края перекрестка.",
+            source_url="https://example.test/stopping",
+            last_updated=date(2026, 1, 1),
+        )
+        LawReference.objects.create(
+            article_number="92",
+            title="Глава 13. Проезд перекрестков",
+            text="Запрещается выезд на перекресток при заторе.",
+            source_url="https://example.test/intersection",
+            last_updated=date(2026, 1, 1),
+        )
+
+        matches = rank_references(
+            "Где можно остановиться возле перекрестка?",
+            LawReference.objects.all(),
+        )
+
+        self.assertEqual(matches[0].reference, stopping)
+
+    def test_unregulated_intersection_prefers_priority_rule(self):
+        priority = LawReference.objects.create(
+            article_number="103",
+            title="Глава 13. Проезд перекрестков",
+            text=(
+                "На перекрестке равнозначных дорог водитель уступает дорогу "
+                "транспортным средствам, приближающимся справа."
+            ),
+            source_url="https://example.test/priority",
+            last_updated=date(2026, 1, 1),
+        )
+        LawReference.objects.create(
+            article_number="98",
+            title="Глава 13. Проезд перекрестков",
+            text="Водитель руководствуется сигналами каждого светофора.",
+            source_url="https://example.test/regulated",
+            last_updated=date(2026, 1, 1),
+        )
+
+        matches = rank_references(
+            "Кому уступать на нерегулируемом перекрестке равнозначных дорог?",
+            LawReference.objects.all(),
+        )
+
+        self.assertEqual(matches[0].reference, priority)
+

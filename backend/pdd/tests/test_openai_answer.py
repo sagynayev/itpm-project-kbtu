@@ -90,6 +90,61 @@ class OpenAIAnswerServiceTests(TestCase):
         self.assertEqual(result.attempts, 2)
         self.assertIn("Водитель обязан уступить", result.short_answer)
 
+    def test_insufficient_generation_falls_back_to_retrieved_source(self):
+        client = FakeClient(
+            {
+                "status": "insufficient",
+                "short_answer": "",
+                "explanation": "",
+                "supporting_quote": "",
+            }
+        )
+        result = GroundedAnswerService(OpenAIAnswerGenerator(client=client)).answer(
+            self.request
+        )
+
+        self.assertEqual(result.status, "answered")
+        self.assertEqual(result.origin, "extractive")
+        self.assertIn("Водитель обязан уступить", result.short_answer)
+
+    def test_expands_parent_clause_with_sibling_subpoints(self):
+        parent = LawReference.objects.create(
+            article_number="87",
+            title="Глава 12. Остановка и стоянка",
+            text="87. Остановка запрещается:",
+            source_url="https://old.adilet.zan.kz/rus/docs/V2300033003#parent",
+            last_updated=date(2026, 1, 1),
+        )
+        child = LawReference.objects.create(
+            article_number="87",
+            paragraph="child",
+            title=parent.title,
+            text="На пересечении дорог и ближе тридцати метров остановка запрещается.",
+            source_url="https://old.adilet.zan.kz/rus/docs/V2300033003#child",
+            last_updated=date(2026, 1, 1),
+        )
+        client = FakeClient(
+            {
+                "status": "answered",
+                "short_answer": "Ближе тридцати метров остановка запрещается.",
+                "explanation": "Это ограничение действует у пересечения дорог.",
+                "supporting_quote": child.text,
+            }
+        )
+
+        result = GroundedAnswerService(OpenAIAnswerGenerator(client=client)).answer(
+            AnswerRequest(
+                question="Где запрещена остановка возле перекрестка?",
+                user_id=1,
+            )
+        )
+
+        self.assertEqual(result.status, "answered")
+        self.assertEqual(result.official_clause, child)
+        prompt = client.responses.calls[0]["input"]
+        self.assertIn(parent.text, prompt)
+        self.assertIn(child.text, prompt)
+
 
 @override_settings(OPENAI_API_KEY="", PDD_RETRIEVAL_MIN_SCORE=0.1)
 class OpenAIFallbackTests(TestCase):
