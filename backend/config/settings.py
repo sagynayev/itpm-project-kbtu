@@ -154,7 +154,7 @@ PDD_NO_SOURCE_CACHE_TTL_SECONDS = int(
     os.getenv("PDD_NO_SOURCE_CACHE_TTL_SECONDS", "86400")
 )
 PDD_PIPELINE_VERSION = (
-    f"{os.getenv('PDD_PIPELINE_VERSION', 'hybrid-rag-v2').strip()}:context-v2"
+    f"{os.getenv('PDD_PIPELINE_VERSION', 'hybrid-rag-v2').strip()}:context-v3"
 )
 PDD_GENERATED_MAX_UNSUPPORTED_RATIO = float(
     os.getenv("PDD_GENERATED_MAX_UNSUPPORTED_RATIO", "0.42")

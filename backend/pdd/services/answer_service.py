@@ -150,7 +150,11 @@ class ExtractiveAnswerService:
         matches = _best_matches(request)
         if not matches:
             return _no_source_result()
-        return _extractive_result(_best_extractable_match(matches))
+        context_references = _expand_context(matches, request.language)
+        return _extractive_result(
+            _best_extractable_match(matches),
+            context_references=context_references,
+        )
 
 
 class GroundedAnswerService:
@@ -202,7 +206,10 @@ class GroundedAnswerService:
                 return _result_from_cache(cached)
 
         if not settings.OPENAI_API_KEY and self.generator is None:
-            result = _extractive_result(_best_extractable_match(matches))
+            result = _extractive_result(
+                _best_extractable_match(matches),
+                context_references=context_references,
+            )
             self._store(request, result, query_embedding, generated=False)
             return result
 
@@ -210,7 +217,11 @@ class GroundedAnswerService:
             generator = self.generator or OpenAIAnswerGenerator()
             generated = generator.generate(request, context_references)
             if generated.status != "answered":
-                result = _extractive_result(_best_extractable_match(matches), attempts=2)
+                result = _extractive_result(
+                    _best_extractable_match(matches),
+                    attempts=2,
+                    context_references=context_references,
+                )
                 self._store(request, result, query_embedding, generated=False)
                 return result
             supporting_reference = _find_quote_reference(
@@ -218,7 +229,11 @@ class GroundedAnswerService:
                 context_references,
             )
             if supporting_reference is None:
-                result = _extractive_result(_best_extractable_match(matches), attempts=2)
+                result = _extractive_result(
+                    _best_extractable_match(matches),
+                    attempts=2,
+                    context_references=context_references,
+                )
                 self._store(request, result, query_embedding, generated=False)
                 return result
 
@@ -227,7 +242,11 @@ class GroundedAnswerService:
                 threshold=settings.PDD_GENERATED_MAX_UNSUPPORTED_RATIO
             ).evaluate(answer_text, context_references)
             if guardrail.decision == "block":
-                result = _extractive_result(_best_extractable_match(matches), attempts=2)
+                result = _extractive_result(
+                    _best_extractable_match(matches),
+                    attempts=2,
+                    context_references=context_references,
+                )
                 self._store(request, result, query_embedding, generated=False)
                 return result
 
@@ -245,7 +264,11 @@ class GroundedAnswerService:
             return result
         except Exception:
             logger.exception("OpenAI answer generation failed; using extractive fallback")
-            result = _extractive_result(_best_extractable_match(matches), attempts=2)
+            result = _extractive_result(
+                _best_extractable_match(matches),
+                attempts=2,
+                context_references=context_references,
+            )
             self._store(request, result, query_embedding, generated=False)
             return result
 
@@ -370,9 +393,22 @@ def _no_source_result(explanation: str | None = None) -> AnswerResult:
     )
 
 
-def _extractive_result(match: RetrievalMatch, attempts: int = 1) -> AnswerResult:
-    short_answer = _short_answer(match.reference.text)
-    guardrail = GroundingGuardrail().evaluate(short_answer, match.reference)
+def _extractive_result(
+    match: RetrievalMatch,
+    attempts: int = 1,
+    context_references: Sequence[LawReference] | None = None,
+) -> AnswerResult:
+    related_references = _related_list_references(
+        match.reference,
+        context_references or (),
+    )
+    if len(related_references) > 1:
+        short_answer = _list_answer(related_references)
+        grounding_references: Sequence[LawReference] = related_references
+    else:
+        short_answer = _short_answer(match.reference.text)
+        grounding_references = (match.reference,)
+    guardrail = GroundingGuardrail().evaluate(short_answer, grounding_references)
     if guardrail.decision == "block":
         return AnswerResult(
             status="blocked",
@@ -396,6 +432,29 @@ def _extractive_result(match: RetrievalMatch, attempts: int = 1) -> AnswerResult
         guardrail_risk_score=guardrail.risk_score,
         attempts=attempts,
     )
+
+
+def _related_list_references(
+    primary: LawReference,
+    references: Sequence[LawReference],
+) -> list[LawReference]:
+    related = [
+        reference
+        for reference in references
+        if reference.title == primary.title
+        and reference.article_number == primary.article_number
+    ]
+    if len(related) < 2 or not any(reference.text.strip().endswith(":") for reference in related):
+        return [primary]
+    return related
+
+
+def _list_answer(references: Sequence[LawReference], limit: int = 1800) -> str:
+    answer = "\n".join(reference.text.strip() for reference in references if reference.text.strip())
+    if len(answer) <= limit:
+        return answer
+    shortened = answer[:limit].rsplit(";", 1)[0].rstrip(" ,")
+    return f"{shortened}."
 
 
 def _short_answer(text: str) -> str:

@@ -9,7 +9,9 @@ from pdd.services.answer_service import (
     AnswerRequest,
     GroundedAnswerService,
     OpenAIAnswerGenerator,
+    _extractive_result,
 )
+from pdd.services.retrieval import RetrievalMatch
 
 
 class FakeResponses:
@@ -148,6 +150,42 @@ class OpenAIAnswerServiceTests(TestCase):
 
 @override_settings(OPENAI_API_KEY="", PDD_RETRIEVAL_MIN_SCORE=0.1)
 class OpenAIFallbackTests(TestCase):
+    def test_extractive_fallback_keeps_related_list_subpoints(self):
+        parent = LawReference.objects.create(
+            article_number="87",
+            title="Глава 12. Остановка и стоянка",
+            text="Остановка запрещается:",
+            source_url="https://old.adilet.zan.kz/rus/docs/V2300033003#list-parent",
+            last_updated=date(2026, 1, 1),
+        )
+        first = LawReference.objects.create(
+            article_number="87",
+            paragraph="1",
+            title=parent.title,
+            text="На железнодорожных переездах.",
+            source_url="https://old.adilet.zan.kz/rus/docs/V2300033003#list-1",
+            last_updated=date(2026, 1, 1),
+        )
+        second = LawReference.objects.create(
+            article_number="87",
+            paragraph="2",
+            title=parent.title,
+            text="Ближе тридцати метров от перекрестка.",
+            source_url="https://old.adilet.zan.kz/rus/docs/V2300033003#list-2",
+            last_updated=date(2026, 1, 1),
+        )
+
+        result = _extractive_result(
+            RetrievalMatch(reference=first, score=0.9),
+            attempts=2,
+            context_references=[parent, first, second],
+        )
+
+        self.assertEqual(result.status, "answered")
+        self.assertIn(parent.text, result.short_answer)
+        self.assertIn(first.text, result.short_answer)
+        self.assertIn(second.text, result.short_answer)
+
     def test_missing_key_keeps_deterministic_answer_available(self):
         reference = LawReference.objects.create(
             article_number="fallback",
