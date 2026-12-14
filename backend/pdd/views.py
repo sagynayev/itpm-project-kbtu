@@ -1,3 +1,5 @@
+import re
+
 from django.contrib.auth import authenticate
 from django.conf import settings
 from django.db import transaction
@@ -39,6 +41,7 @@ class PublicStatsAPIView(APIView):
     def get(self, request):
         references = LawReference.objects.filter(is_active=True)
         cache = AnswerCache.objects.all()
+        model = settings.OPENAI_MODEL
         return Response(
             {
                 "clauses": references.count(),
@@ -54,6 +57,7 @@ class PublicStatsAPIView(APIView):
                 "last_updated": references.aggregate(value=Max("last_updated"))["value"],
                 "guardrail_mode": "official-source-only",
                 "retrieval_mode": "hybrid-pgvector",
+                "generation_model": model if settings.OPENAI_API_KEY and re.fullmatch(r"gpt-[\w.-]+", model) else None,
                 "pipeline_version": settings.PDD_PIPELINE_VERSION,
             }
         )

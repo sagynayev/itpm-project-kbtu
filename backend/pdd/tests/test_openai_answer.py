@@ -72,6 +72,7 @@ class OpenAIAnswerServiceTests(TestCase):
         self.assertIn("обязан уступить", result.short_answer)
         call = client.responses.calls[0]
         self.assertEqual(call["model"], "gpt-6-luna")
+        self.assertEqual(call["reasoning"], {"effort": "none"})
         self.assertFalse(call["store"])
         self.assertEqual(call["text"]["format"]["type"], "json_schema")
 

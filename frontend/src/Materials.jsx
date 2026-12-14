@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { getMaterials, getRoadSigns } from "./api";
 
@@ -106,13 +106,75 @@ export function Rulebook({ index, indexError, onRetry, target, onAsk }) {
   );
 }
 
-function SignImage({ image, name }) {
+function SignImage({ image, name, onOpen }) {
   const [failed, setFailed] = useState(false);
-  return failed ? <span className="sign-image-unavailable">{image.code} · изображение недоступно</span> : (
-    <figure className="sign-figure">
-      <img src={image.url} alt={`${image.code} ${name}`} loading="lazy" onError={() => setFailed(true)} />
-      <figcaption>{image.code}</figcaption>
-    </figure>
+  return (
+    <button className="sign-figure" type="button" onClick={onOpen} aria-haspopup="dialog"
+      aria-label={`Увеличить знак ${image.code} «${name}»`}>
+      {failed ? <span className="sign-image-unavailable">Изображение недоступно</span>
+        : <img src={image.url} alt="" loading="lazy" onError={() => setFailed(true)} />}
+      <span>{image.code}</span>
+    </button>
+  );
+}
+
+function SignDialog({ sign, initialCode, onClose, onAsk }) {
+  const dialog = useRef(null);
+  const titleId = useId();
+  const [code, setCode] = useState(initialCode);
+  const [zoom, setZoom] = useState(1);
+  const image = sign.images.find((item) => item.code === code) || sign.images[0];
+  const selectedCode = image?.code || sign.codes[0];
+
+  useEffect(() => {
+    if (!dialog.current.open) dialog.current.showModal();
+  }, []);
+
+  function selectImage(nextCode) {
+    setCode(nextCode);
+    setZoom(1);
+  }
+
+  return (
+    <dialog ref={dialog} className="sign-dialog" aria-labelledby={titleId} onClose={onClose}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) dialog.current.close();
+      }}>
+      <div className="sign-dialog-body">
+        <header className="sign-dialog-heading">
+          <div><p className="sign-dialog-category">{sign.category}</p><h2 id={titleId}>{sign.name}</h2></div>
+          <button className="sign-dialog-close" type="button" aria-label="Закрыть карточку" onClick={() => dialog.current.close()}>×</button>
+        </header>
+        {image && <>
+          <div className="sign-dialog-preview" tabIndex={0} aria-label="Изображение знака">
+            <div className="sign-dialog-image-area">
+              <img src={image.url} alt={`${image.code} ${sign.name}`} style={{ "--sign-zoom": zoom }} />
+            </div>
+          </div>
+          <div className="sign-dialog-controls">
+            <div className="sign-dialog-variants" role="group" aria-label="Варианты знака">
+              {sign.images.map(({ code: imageCode }) => (
+                <button type="button" key={imageCode} aria-pressed={selectedCode === imageCode}
+                  onClick={() => selectImage(imageCode)}>{imageCode}</button>
+              ))}
+            </div>
+            <div className="sign-dialog-zoom" role="group" aria-label="Масштаб">
+              <button type="button" disabled={zoom === 1} aria-label="Уменьшить изображение" onClick={() => setZoom((value) => value - 0.5)}>−</button>
+              <output aria-label="Текущий масштаб">{zoom * 100}%</output>
+              <button type="button" disabled={zoom === 3} aria-label="Увеличить изображение" onClick={() => setZoom((value) => value + 0.5)}>+</button>
+            </div>
+          </div>
+        </>}
+        {sign.description && <p className="sign-dialog-description">{sign.description}</p>}
+        <div className="sign-links">
+          <a href={materialsLink(sign.section, sign.paragraph)} onClick={() => dialog.current.close()}>Читать в ПДД</a>
+          <button type="button" onClick={() => {
+            dialog.current.close();
+            onAsk(`Что означает знак ${selectedCode}?`);
+          }}>Спросить о знаке</button>
+        </div>
+      </div>
+    </dialog>
   );
 }
 
@@ -122,6 +184,7 @@ export function RoadSigns({ onAsk }) {
   const [retry, setRetry] = useState(0);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
+  const [selected, setSelected] = useState(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -161,13 +224,16 @@ export function RoadSigns({ onAsk }) {
         {signs.length === 0 && <p>По вашему запросу знаков нет.</p>}
         <div className="sign-grid">
           {signs.map((sign) => <article className="sign-card" key={`${sign.paragraph}-${sign.numbers}`}>
-            {sign.images.length > 0 && <div className="sign-figures">
-              {sign.images.map((image) => <SignImage key={image.code} image={image} name={sign.name} />)}
-            </div>}
+            <div className="sign-figures">
+              {sign.images.map((image) => (
+                <SignImage key={image.code} image={image} name={sign.name}
+                  onOpen={() => setSelected({ sign, code: image.code })} />
+              ))}
+            </div>
             <div className="sign-card-body">
-              <span className="sign-code">{sign.numbers}</span>
-              <h2>{sign.name}</h2>
-              {sign.description && <p>{sign.description}</p>}
+              <span className="sign-code" title={sign.numbers}>{sign.numbers}</span>
+              <h2><button type="button" aria-haspopup="dialog" onClick={() => setSelected({ sign })}>{sign.name}</button></h2>
+              <p>{sign.description}</p>
               <div className="sign-links">
                 <a href={materialsLink(sign.section, sign.paragraph)}>Читать в ПДД</a>
                 <button type="button" onClick={() => onAsk(`Что означает знак ${sign.codes[0]}?`)}>Спросить о знаке</button>
@@ -176,6 +242,8 @@ export function RoadSigns({ onAsk }) {
           </article>)}
         </div>
       </>}
+      {selected && <SignDialog sign={selected.sign} initialCode={selected.code}
+        onClose={() => setSelected(null)} onAsk={onAsk} />}
     </section>
   );
 }

@@ -197,12 +197,17 @@ function AnswerView({ item, token }) {
   if (answer.status === "no_source") return <article className="empty-result"><span className="empty-icon">?</span><p className="eyebrow">Источник не найден</p><h2>{question}</h2><p>{answer.explanation}</p><a className="study-action" href="#materials">Открыть материалы ПДД</a></article>;
   if (!answer.official_clause || answer.status !== "answered") return <article className="empty-result empty-result--danger"><span className="empty-icon">!</span><p className="eyebrow">Ответ не подтверждён</p><h2>{question}</h2><p>{answer.explanation || "Попробуйте уточнить дорожную ситуацию."}</p></article>;
   const clause = answer.official_clause;
+  const originLabel = {
+    generated: "Объяснение GPT",
+    exact_cache: "Сохранённый ответ",
+    semantic_cache: "Сохранённый ответ",
+  }[answer.response_origin] || "Ответ из базы ПДД";
 
   return (
     <article className="answer-view">
       <div className="answer-topline"><span><ShieldIcon /> Ответ по официальному источнику</span></div>
       <div className="question-card"><small>Ваш вопрос</small><h2>{question}</h2></div>
-      <section className="answer-card"><div className="answer-card-head"><span className="ai-mark"><SparkIcon /></span><div><small>Ответ по официальному пункту</small><b>PDD Check</b></div></div><h3>{answer.short_answer}</h3><p>{answer.explanation}</p></section>
+      <section className="answer-card"><div className="answer-card-head"><span className="ai-mark"><SparkIcon /></span><div><small>{originLabel}</small><b>PDD Check</b></div></div><h3>{answer.short_answer}</h3><p>{answer.explanation}</p></section>
       <button className="source-toggle" type="button" aria-expanded={sourceOpen} onClick={() => setSourceOpen(!sourceOpen)}><div><small>Официальный источник</small><strong>{clause.title}</strong></div><span>{sourceOpen ? "−" : "+"}</span></button>
       {sourceOpen && <div className="source-detail"><p>{clause.text}</p><div><small>Редакция: {clause.last_updated}</small><a href={clause.source_url} target="_blank" rel="noreferrer">Открыть в ИПС «Әділет»</a></div></div>}
       <a className="study-action answer-materials" href={materialsLink(clause.title, clause.paragraph)}>Читать этот фрагмент в ПДД</a>

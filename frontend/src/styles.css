@@ -395,18 +395,42 @@ svg { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: 
 
 .sign-filters { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 14px; }
 .sign-count { color: var(--muted); font-size: 13px; }
-.sign-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 278px), 1fr)); align-items: start; gap: 14px; }
-.sign-card { min-width: 0; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: #fff; }
-.sign-card-body { padding: 16px; }
-.sign-figures { display: flex; justify-content: start; align-items: center; gap: 15px; min-height: 110px; padding: 10px 16px; overflow-x: auto; border-bottom: 1px solid var(--line); background: #f7fafc; }
-.sign-figure { flex: 0 0 auto; display: grid; gap: 5px; text-align: center; margin: 0; }
-.sign-figure img { width: 68px; height: 68px; object-fit: contain; }
-.sign-figure figcaption, .sign-image-unavailable { color: #506d7c; font-size: 11px; }
-.sign-code { display: inline-block; padding: 4px 7px; border-radius: 6px; color: var(--blue-800); background: var(--sky); font-size: 12px; font-weight: 800; }
-.sign-card h2 { margin: 8px 0; font-size: 21px; line-height: 1.18; }
-.sign-card p { margin: 10px 0; color: #496372; font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.sign-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 248px), 1fr)); gap: 14px; }
+.sign-card { display: grid; grid-template-rows: 7.25rem minmax(0, 1fr); height: 20rem; min-width: 0; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: #fff; }
+.sign-card-body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; min-width: 0; gap: 7px; padding: 14px; }
+.sign-figures { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 14px; overflow-x: auto; border-bottom: 1px solid var(--line); background: #f7fafc; }
+.sign-figure { flex: 0 0 5.25rem; display: grid; place-items: center; grid-template-rows: 4rem auto; gap: 4px; width: 5.25rem; padding: 6px; border: 1px solid transparent; border-radius: 9px; color: #506d7c; background: #fff; font-size: 11px; text-align: center; cursor: zoom-in; }
+.sign-figure:hover, .sign-figure:focus-visible { border-color: var(--blue-700); }
+.sign-figure img { width: 100%; height: 100%; object-fit: contain; }
+.sign-image-unavailable { font-size: 10px; }
+.sign-code { justify-self: start; max-width: 100%; overflow: hidden; padding: 4px 7px; border-radius: 6px; color: var(--blue-800); background: var(--sky); font-size: 12px; font-weight: 800; text-overflow: ellipsis; white-space: nowrap; }
+.sign-card h2 { margin: 0; font-size: 18px; line-height: 1.25; }
+.sign-card h2 button, .sign-card p { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.sign-card h2 button { padding: 0; border: 0; color: var(--ink); background: transparent; font: inherit; font-weight: 750; text-align: left; -webkit-line-clamp: 2; }
+.sign-card h2 button:hover { color: var(--blue-800); text-decoration: underline; }
+.sign-card p { align-self: start; margin: 0; color: #496372; font-size: 13px; line-height: 1.45; -webkit-line-clamp: 3; }
 .sign-links { display: flex; flex-wrap: wrap; gap: 6px 15px; margin-top: 12px; font-size: 13px; }
+.sign-card .sign-links { gap: 5px 9px; margin: 0; }
 .sign-links a, .sign-links button { padding: 4px 0; border: 0; color: var(--blue-800); background: transparent; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+
+.sign-dialog { width: min(630px, calc(100% - 24px)); max-height: min(90vh, 90dvh); margin: auto; padding: 0; overflow: auto; border: 1px solid var(--line); border-radius: 16px; color: var(--ink); background: #fff; box-shadow: var(--shadow); }
+.sign-dialog::backdrop { background: rgba(3, 27, 42, .66); }
+.sign-dialog-body { padding: clamp(14px, 4vw, 26px); }
+.sign-dialog-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: start; }
+.sign-dialog-heading h2 { margin: 4px 0 14px; font-size: clamp(21px, 4vw, 29px); line-height: 1.12; overflow-wrap: anywhere; }
+.sign-dialog-category { margin: 0; color: var(--blue-800); font-size: 13px; }
+.sign-dialog-close, .sign-dialog-controls button { min-height: 36px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--blue-800); background: #fff; }
+.sign-dialog-close { min-width: 36px; font-size: 21px; }
+.sign-dialog-preview { height: clamp(150px, 40dvh, 320px); overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: #f7fafc; }
+.sign-dialog-image-area { display: grid; min-width: 100%; min-height: 100%; width: max-content; place-items: center; padding: 10px; }
+.sign-dialog-preview img { display: block; width: calc(10rem * var(--sign-zoom)); height: calc(10rem * var(--sign-zoom)); object-fit: contain; }
+.sign-dialog-controls { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 12px; margin-top: 10px; }
+.sign-dialog-variants, .sign-dialog-zoom { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.sign-dialog-controls button[aria-pressed="true"] { color: var(--navy-950); border-color: var(--blue-700); background: var(--sky); }
+.sign-dialog-controls button:disabled { opacity: .55; cursor: default; }
+.sign-dialog-zoom button { min-width: 36px; }
+.sign-dialog-zoom output { min-width: 3rem; font-size: 13px; text-align: center; font-variant-numeric: tabular-nums; }
+.sign-dialog-description { margin: 15px 0 0; color: #496372; font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; }
 
 @media (max-width: 1050px) {
   .app-topbar { grid-template-columns: 150px minmax(0, 1fr) auto; }

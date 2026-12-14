@@ -136,9 +136,10 @@ class OpenAIAnswerGenerator:
         previous_context = ""
         if request.previous_questions:
             previous_context = "ПРЕДЫДУЩИЕ ВОПРОСЫ ПОЛЬЗОВАТЕЛЯ:\n" + "\n".join(request.previous_questions) + "\n\n"
+        model = settings.OPENAI_MODEL
         response = self.client.responses.create(
-            model=settings.OPENAI_MODEL,
-            reasoning={"effort": "low"},
+            model=model,
+            reasoning={"effort": "none" if model.startswith("gpt-6-luna") else "low"},
             store=False,
             max_output_tokens=settings.OPENAI_MAX_OUTPUT_TOKENS,
             instructions=(
