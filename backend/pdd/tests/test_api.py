@@ -1,11 +1,14 @@
 from datetime import date
+from pathlib import PurePosixPath
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.test import override_settings
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APITestCase
 
 from pdd.models import LawReference, LearnerProfile, Question
+from pdd.services.learning_materials import sign_images
 
 
 User = get_user_model()
@@ -135,4 +138,31 @@ class PublicStatsTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["source"], "ИПС Әділет")
         self.assertEqual(response.data["guardrail_mode"], "official-source-only")
+
+
+class PublicSignImageTests(APITestCase):
+    def test_variants_have_local_images(self):
+        LawReference.objects.create(
+            article_number="199",
+            paragraph="z722",
+            title="Глава 5. Информационно-указательные знаки",
+            text='5.10.8, 5.10.9 "Выезд на дорогу с полосой для велосипедистов".',
+            source_url="https://old.adilet.zan.kz/rus/docs/V2300033003#z722",
+            last_updated=date(2026, 11, 3),
+        )
+        response = self.client.get("/api/public/signs/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["signs"][0]["images"], [
+            {"code": "5.10.8", "url": "/sign-images/166.jpg"},
+            {"code": "5.10.9", "url": "/sign-images/167.jpg"},
+        ])
+
+    def test_every_mapped_image_is_in_frontend_public_directory(self):
+        directory = settings.BASE_DIR.parent / "frontend" / "public" / "sign-images"
+        missing = [
+            code for code, path in sign_images().items()
+            if not (directory / PurePosixPath(path).name).is_file()
+        ]
+        self.assertEqual(missing, [])
 

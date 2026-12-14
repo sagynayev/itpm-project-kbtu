@@ -110,7 +110,7 @@ function SignImage({ image, name }) {
   const [failed, setFailed] = useState(false);
   return failed ? <span className="sign-image-unavailable">{image.code} · изображение недоступно</span> : (
     <figure className="sign-figure">
-      <img src={image.url} alt={`${image.code} ${name}`} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+      <img src={image.url} alt={`${image.code} ${name}`} loading="lazy" onError={() => setFailed(true)} />
       <figcaption>{image.code}</figcaption>
     </figure>
   );

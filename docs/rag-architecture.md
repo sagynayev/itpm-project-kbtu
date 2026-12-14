@@ -2,7 +2,7 @@
 
 ## Knowledge base
 
-The source of truth is the official Russian PDD act in ИПС «Әділет». The parser stores each paragraph in source order with its heading, point, closest official anchor, effective date, and SHA-256. The rulebook, road sign catalogue, and answer service query the same active references. The catalogue links to the official illustrations listed in `data/pdd_sign_images.json`.
+The source of truth is the official Russian PDD act in ИПС «Әділет». The parser stores each paragraph in source order with its heading, point, closest official anchor, effective date, and SHA-256. The rulebook, road sign catalogue, and answer service query the same active references. The catalogue serves copies of the official sign illustrations from `frontend/public/sign-images/`. The original paths from Figure 2 are recorded in `data/pdd_sign_images.json`.
 
 `build_embeddings` sends only missing or changed active fragments to `text-embedding-3-small` in batches. Each 768-dimensional vector is stored beside the official fragment in Neon PostgreSQL through `pgvector`. HNSW indexes use cosine distance for both law fragments and cached questions.
 

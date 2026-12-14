@@ -1,7 +1,7 @@
 import json
 import re
 from functools import lru_cache
-from urllib.parse import urljoin
+from pathlib import PurePosixPath
 
 from django.conf import settings
 
@@ -107,7 +107,7 @@ def sign_catalog():
                 "paragraph": reference.paragraph,
                 "source_url": reference.source_url,
                 "images": [
-                    {"code": code, "url": urljoin(ADILET_URL, images[code])}
+                    {"code": code, "url": f"/sign-images/{PurePosixPath(images[code]).name}"}
                     for code in codes if code in images
                 ],
             }
