@@ -198,7 +198,7 @@ function AnswerView({ item, token }) {
     <article className="answer-view">
       <div className="question-card"><small>Ваш вопрос</small><h2>{question}</h2></div>
       <section className="answer-card">
-        <div className="answer-card-head"><span className="ai-mark"><SparkIcon /></span><b>Подготовка по материалам ПДД</b></div>
+        <div className="answer-card-head"><span className="ai-mark"><SparkIcon /></span><b>По материалам ПДД</b></div>
         <h3>{answer.short_answer}</h3>
         {answer.explanation && <p>{answer.explanation}</p>}
         <a className="study-action" href="#materials">Оглавление ПДД</a>
@@ -423,8 +423,8 @@ function Workspace({ session, onLogout, route, navigate, materials, initialQuest
             : <div className="question-workspace">
               {!thread && <section className="question-welcome">
                 <div className="welcome-label"><RoadIcon /> Категория B · разбор ПДД</div>
-                <h1>Какая ситуация<br />на дороге?</h1>
-                <p>Опишите её своими словами. Найдём нужный пункт ПДД и объясним его.</p>
+                <h1>Что хотите узнать о ПДД?</h1>
+                <p>Спросите, как начать подготовку, или опишите дорожную ситуацию своими словами.</p>
                 <div className="suggestion-list">{SUGGESTIONS.map((item) => <button type="button" key={item} onClick={() => useSuggestion(item)}>{item}<i>+</i></button>)}</div>
               </section>}
               {thread && <section className="conversation-messages" aria-label="Сообщения диалога">

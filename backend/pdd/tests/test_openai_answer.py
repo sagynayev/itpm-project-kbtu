@@ -98,11 +98,13 @@ class OpenAIAnswerServiceTests(TestCase):
         self.assertEqual(result.attempts, 0)
         self.assertEqual(len(client.responses.calls), 3)
 
+    @override_settings(PDD_RETRIEVAL_MIN_SCORE=1.0)
     def test_study_questions_get_the_outline_even_without_a_matching_clause(self):
         self.make_opening_clause()
         for question, short_answer in (
             ("Скажи варианты как легко подготовиться к ПДД?", "Разбейте подготовку по темам справочника."),
             ("Сколько глав есть в ПДД?", "В основной части две главы."),
+            ("Можешь простыми словами объяснить, зачем нужны ПДД?", "ПДД устанавливают единый порядок движения."),
         ):
             with self.subTest(question=question):
                 client = FakeClient({
@@ -120,7 +122,8 @@ class OpenAIAnswerServiceTests(TestCase):
                 self.assertIsNone(result.official_clause)
                 self.assertIn("\n", result.explanation)
                 prompt = client.responses.calls[0]["input"]
-                self.assertIn("Число глав в основной части Правил дорожного движения Казахстана — 2.", prompt)
+                self.assertIn("Число глав в основной части — 2.", prompt)
+                self.assertIn("Правила дорожного движения Республики Казахстан (ПДД)", prompt)
                 self.assertIn("Глава 1. Общие положения", prompt)
                 self.assertIn(question, prompt)
 
