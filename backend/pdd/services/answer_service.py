@@ -28,6 +28,7 @@ from pdd.services.retrieval import (
     RetrievalMatch,
     hybrid_rank_references,
     is_out_of_scope,
+    normalize_search_question,
     question_sign_codes,
     rank_references,
     tokenize,
@@ -184,6 +185,7 @@ class OpenAIAnswerGenerator:
                 "Дай короткий прямой ответ и объясни условие или смысл обычными словами. "
                 "В supporting_quote вставь одну точную непрерывную цитату из официального фрагмента, "
                 "которая подтверждает вывод. Номера, даты, исключения и ограничения должны следовать из фрагментов. "
+                "Учитывай указанные в вопросе условия, включая отсутствие светофора, знака или разметки. "
                 "Условный вопрос можно разобрать по частям и уточнить только недостающую деталь. "
                 "insufficient — когда вопрос по ПДД, но материалов не хватает для надёжного ответа о правиле. "
                 "out_of_scope — когда тема не связана с ПДД Казахстана или их изучением. "
@@ -374,7 +376,7 @@ class GroundedAnswerService:
             return None
         try:
             service = self.embedding_service or OpenAIEmbeddingService()
-            return service.embed_query(request.search_question)
+            return service.embed_query(normalize_search_question(request.search_question))
         except Exception:
             logger.exception("Question embedding failed; using lexical retrieval")
             return None

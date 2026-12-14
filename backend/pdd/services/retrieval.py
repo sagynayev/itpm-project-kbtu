@@ -39,6 +39,21 @@ OUT_OF_SCOPE_PATTERNS = (
 SIGN_WORD = re.compile(r"\b(?:знак\w*|табличк\w*)\b", re.IGNORECASE)
 DEFINITION_INTENT = re.compile(r"\b(?:в чем разница|чем отлича\w*|что (?:такое|означает|значит)|разница между)\b", re.IGNORECASE)
 DEFINITION_TEXT = re.compile(r"^\d{1,2}\)\s*(.*?)\s+[-–—]\s*")
+INACTIVE_TRAFFIC_LIGHT = (
+    r"(?:без\s+светофор\w*|с\s+(?:неработающ|выключенн)\w*\s+светофор\w*|"
+    r"(?:где\s+)?(?:светофор\w*\s+не\s+работает|не\s+работает\s+светофор\w*))"
+)
+SEARCH_ALIASES = (
+    (
+        re.compile(rf"\b(?:(?:пешеходн\w*\s+)?переход\w*|зебр\w*)[,\s]+{INACTIVE_TRAFFIC_LIGHT}\b", re.IGNORECASE),
+        "нерегулируемый пешеходный переход",
+    ),
+    (
+        re.compile(rf"\bперекр[её]ст\w*[,\s]+{INACTIVE_TRAFFIC_LIGHT}\b", re.IGNORECASE),
+        "нерегулируемый перекресток",
+    ),
+    (re.compile(r"\bразворачив\w*\b", re.IGNORECASE), "разворот"),
+)
 CHAPTER_HINTS = (
     (
         re.compile(
@@ -105,6 +120,14 @@ INTENT_BOOSTS = (
         re.compile(r"пешеход\w*\s+переход|перед\s+переход", re.IGNORECASE),
         re.compile(r"пешеход\w*\s+переход|уступает\s+дорогу\s+пешеход", re.IGNORECASE),
         0.10,
+    ),
+    (
+        re.compile(
+            r"(?=.*нерегулируем\w*\s+пешеходн\w*\s+переход)(?=.*(?:уступ|пропу(?:ск|ст)|приоритет))",
+            re.IGNORECASE,
+        ),
+        re.compile(r"уступает дорогу пешеходам.*по нерегулируемому пешеходному переходу", re.IGNORECASE),
+        0.26,
     ),
     (
         re.compile(r"(?:развор|разворач).*пешеход", re.IGNORECASE),
@@ -202,6 +225,12 @@ def question_sign_codes(question: str) -> set[str]:
     return set(SIGN_CODE_RE.findall(question.casefold())) if SIGN_WORD.search(question) else set()
 
 
+def normalize_search_question(question: str) -> str:
+    for pattern, term in SEARCH_ALIASES:
+        question = pattern.sub(term, question)
+    return question
+
+
 def rank_references(question: str, references: Iterable[LawReference]) -> list[RetrievalMatch]:
     """Rank references with a transparent token-overlap baseline.
 
@@ -211,8 +240,8 @@ def rank_references(question: str, references: Iterable[LawReference]) -> list[R
     if any(pattern.search(question) for pattern in OUT_OF_SCOPE_PATTERNS):
         return []
 
-    searchable_question = re.sub(r"\bразворачив\w*\b", "разворот", question, flags=re.IGNORECASE)
-    question_tokens = tokenize(searchable_question)
+    question = normalize_search_question(question)
+    question_tokens = tokenize(question)
     if not question_tokens:
         return []
 
@@ -299,6 +328,7 @@ def hybrid_rank_references(
             for item in lexical
         ]
 
+    question = normalize_search_question(question)
     semantic = _semantic_matches(reference_list, query_embedding, candidate_limit)
     lexical_candidates = lexical[:candidate_limit]
     lexical_by_id = {item.reference.pk: item for item in lexical_candidates}

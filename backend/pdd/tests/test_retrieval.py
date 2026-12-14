@@ -106,3 +106,34 @@ class RetrievalTests(TestCase):
 
         self.assertEqual(matches[0].reference, priority)
 
+    def test_crossing_without_traffic_light_prefers_the_unregulated_crossing_rule(self):
+        chapter = "Глава 14. Пешеходные переходы"
+        regulated = LawReference.objects.create(
+            article_number="108",
+            title=chapter,
+            text=(
+                "На регулируемых пешеходных переходах при включении разрешающего сигнала "
+                "светофора водитель уступает дорогу пешеходам, заканчивающим переход."
+            ),
+            source_url="https://example.test/regulated-crossing",
+            last_updated=date(2026, 1, 1),
+        )
+        unregulated = LawReference.objects.create(
+            article_number="106",
+            title=chapter,
+            text=(
+                "Водитель транспортного средства уступает дорогу пешеходам, переходящим "
+                "проезжую часть дороги по нерегулируемому пешеходному переходу."
+            ),
+            source_url="https://example.test/unregulated-crossing",
+            last_updated=date(2026, 1, 1),
+        )
+
+        for question, expected in (
+            ("Кому водитель уступает на переходе без светофора?", unregulated),
+            ("Кого пропускают на зебре, где светофор не работает?", unregulated),
+            ("Кому уступить при включении зелёного сигнала светофора?", regulated),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(rank_references(question, LawReference.objects.all())[0].reference, expected)
+
