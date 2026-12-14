@@ -90,7 +90,7 @@ export function Rulebook({ index, indexError, onRetry, target, onAsk }) {
           {error ? <LoadError message={error} onRetry={() => { setError(""); setRetry((value) => value + 1); }} /> : chapter?.title === section ? <>
             <div className="book-chapter-head">
               <h2>{chapter.title}</h2>
-              <button type="button" className="study-action" onClick={() => onAsk(`Объясни раздел «${chapter.title.replace(/^Глава \d+\. /, "")}».`)}>Спросить по теме</button>
+              <button type="button" className="study-action" onClick={() => onAsk(`Объясни раздел «${chapter.title}».`)}>Спросить по теме</button>
             </div>
             {chapter.clauses.map((clause) => {
               const current = Boolean(highlight && clause.paragraph === highlight);

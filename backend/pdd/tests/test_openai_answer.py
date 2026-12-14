@@ -75,6 +75,56 @@ class OpenAIAnswerServiceTests(TestCase):
         self.assertEqual(call["reasoning"], {"effort": "none"})
         self.assertFalse(call["store"])
         self.assertEqual(call["text"]["format"]["type"], "json_schema")
+        self.assertNotIn("tools", call)
+
+    def test_pdd_definition_and_out_of_scope_questions_skip_openai(self):
+        opening = self.make_opening_clause()
+        client = FakeClient({})
+        service = GroundedAnswerService(OpenAIAnswerGenerator(client=client))
+
+        for question in ("Что такое ПДД?", "Привет, как расшифровывается ПДД?"):
+            with self.subTest(question=question):
+                result = service.answer(AnswerRequest(question, user_id=1))
+                self.assertEqual(result.official_clause, opening)
+                self.assertEqual(result.short_answer, "ПДД — это Правила дорожного движения.")
+                self.assertIn("единый порядок", result.explanation)
+        result = service.answer(AnswerRequest("Объясни BFS и DFS.", user_id=1))
+        self.assertEqual(result.status, "no_source")
+        self.assertEqual(result.attempts, 0)
+        self.assertEqual(client.responses.calls, [])
+
+    def test_material_overview_gives_openai_only_the_selected_chapter(self):
+        opening = self.make_opening_clause()
+        concepts = LawReference.objects.create(
+            article_number="2", paragraph="z23", title=opening.title,
+            text="2. В настоящих Правилах используются следующие основные понятия:",
+            source_url="https://old.adilet.zan.kz/rus/docs/V2300033003#z23",
+            last_updated=opening.last_updated,
+        )
+        client = FakeClient({
+            "status": "answered",
+            "short_answer": "Правила устанавливают единый порядок дорожного движения в Республике Казахстан.",
+            "explanation": "В разделе приводятся основные понятия.",
+            "supporting_quote": opening.text,
+        })
+        result = GroundedAnswerService(OpenAIAnswerGenerator(client=client)).answer(
+            AnswerRequest("Объясни раздел «Общие положения».", user_id=1),
+        )
+
+        self.assertEqual(result.origin, "generated")
+        self.assertEqual(result.official_clause, opening)
+        prompt = client.responses.calls[0]["input"]
+        self.assertIn(opening.text, prompt)
+        self.assertIn(concepts.text, prompt)
+        self.assertNotIn(self.reference.text, prompt)
+
+    def make_opening_clause(self):
+        return LawReference.objects.create(
+            article_number="1", paragraph="z22", title="Глава 1. Общие положения",
+            text="1. Правила дорожного движения устанавливают единый порядок дорожного движения на всей территории Республики Казахстан.",
+            source_url="https://old.adilet.zan.kz/rus/docs/V2300033003#z22",
+            last_updated=date(2026, 11, 3),
+        )
 
     def test_unverified_generation_falls_back_to_source_text(self):
         client = FakeClient(

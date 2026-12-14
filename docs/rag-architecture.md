@@ -8,9 +8,9 @@ The source of truth is the official Russian PDD act in ИПС «Әділет». 
 
 ## Request flow
 
-1. Respond locally to greetings, help requests, verified questions, and direct lookups by sign number.
-2. Check the exact cache and handle known out-of-scope questions locally.
-3. Retrieve lexical candidates and use a query embedding when current vectors exist for the selected language and model.
+1. Respond locally to greetings, help requests, the definition of PDD, verified questions, and direct lookups by sign number.
+2. Handle known out-of-scope questions locally and check the exact cache. For a named chapter overview, load passages directly from that chapter.
+3. For other questions, retrieve lexical candidates and use a query embedding when current vectors exist for the selected language and model.
 4. Rank exact sign identifiers first. For other candidates, combine cosine similarity, IDF-weighted lexical evidence, reciprocal rank, and matching rule patterns.
 5. Check the semantic answer cache for the selected clause at cosine similarity `0.965` or higher. Questions with numbers, negations, or exceptions use the exact cache.
 6. The generation model receives the best fragments and related subpoints. Its response requires a supporting quote from those sources. Strong local matches can produce an extractive answer if generation fails.

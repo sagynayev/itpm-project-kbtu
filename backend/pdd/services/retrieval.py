@@ -22,6 +22,7 @@ from pdd.services.learning_materials import (
 TOKEN_RE = re.compile(r"[\w-]+", re.UNICODE)
 PRIMARY_CLAUSE_RE = re.compile(r"^\s*\d{1,3}(?:-\d+)?\.\s+")
 OUT_OF_SCOPE_PATTERNS = (
+    re.compile(r"\b(?:bfs|dfs|бфс|дфс|поиск\w*\s+в\s+(?:ширину|глубину))\b", re.IGNORECASE),
     re.compile(r"\bкакой\s+штраф\b", re.IGNORECASE),
     re.compile(r"\bсколько\b.*\bштраф", re.IGNORECASE),
     re.compile(r"\bкак\s+(?:быстрее\s+)?получить\b.*\bудостоверен", re.IGNORECASE),

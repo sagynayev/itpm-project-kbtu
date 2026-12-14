@@ -23,6 +23,7 @@ from pdd.services.learning_materials import (
     sign_codes,
 )
 from pdd.services.retrieval import (
+    PRIMARY_CLAUSE_RE,
     RetrievalMatch,
     hybrid_rank_references,
     is_out_of_scope,
@@ -39,6 +40,17 @@ STOPPING_COMPARISON = re.compile(
     r"(?:чем отлича\w*|в чем разница между|разница между) "
     r"(?:остановк\w* (?:от |и )?стоянк\w*|стоянк\w* (?:от |и )?остановк\w*)"
 )
+PDD_INTRO = re.compile(
+    r"(?:(?:что (?:такое|значит|означает)|как расшифровывается|расшифруй(?:те)?|"
+    r"для чего нужны?|зачем нужны?) )?(?:пдд|правила дорожного движения)"
+    r"(?: (?:рк|казахстана|в казахстане|это что|что это))?"
+)
+SECTION_OVERVIEW = re.compile(
+    r"(?:(?:кратко )?(?:объясни(?:те)?|перескажи(?:те)?|расскажи(?:те)?(?: о| про)?)|"
+    r"о чем|что (?:написано|говорится) в) (?:в )?(?:раздел\w*|глав\w*|приложени\w*) (.+)"
+)
+MAIN_RULES_SECTION = "Глава 1. Общие положения"
+OUTSIDE_MATERIALS = "Я отвечаю на вопросы по ПДД Казахстана и материалам справочника."
 
 
 @dataclass(frozen=True)
@@ -48,6 +60,7 @@ class AnswerRequest:
     experience_level: str = "novice"
     language: str = "ru"
     previous_questions: tuple[str, ...] = ()
+    material_section: str = ""
 
     @property
     def search_question(self) -> str:
@@ -55,6 +68,8 @@ class AnswerRequest:
 
     @property
     def cache_question(self) -> str:
+        if self.material_section:
+            return f"{self.question}\nРаздел справочника: {self.material_section}"
         if not self.previous_questions:
             return self.question
         context_hash = hashlib.sha256(json.dumps(self.previous_questions, ensure_ascii=False).encode()).hexdigest()
@@ -136,6 +151,12 @@ class OpenAIAnswerGenerator:
         previous_context = ""
         if request.previous_questions:
             previous_context = "ПРЕДЫДУЩИЕ ВОПРОСЫ ПОЛЬЗОВАТЕЛЯ:\n" + "\n".join(request.previous_questions) + "\n\n"
+        section_context = ""
+        if request.material_section:
+            section_context = (
+                f"РАЗДЕЛ СПРАВОЧНИКА: {request.material_section}\n"
+                "Дай краткий обзор правил и определений, подтверждённых переданными фрагментами раздела.\n\n"
+            )
         model = settings.OPENAI_MODEL
         response = self.client.responses.create(
             model=model,
@@ -159,7 +180,7 @@ class OpenAIAnswerGenerator:
                 "которая подтверждает ответ. Это учебный ориентир, а не юридическая консультация."
             ),
             input=(
-                f"{previous_context}ВОПРОС ПОЛЬЗОВАТЕЛЯ:\n{request.question}\n\n"
+                f"{section_context}{previous_context}ВОПРОС ПОЛЬЗОВАТЕЛЯ:\n{request.question}\n\n"
                 f"УРОВЕНЬ ПОЛЬЗОВАТЕЛЯ:\n{request.experience_level}\n\n"
                 f"ОФИЦИАЛЬНЫЕ ФРАГМЕНТЫ:\n{official_context}"
             ),
@@ -188,13 +209,16 @@ class ExtractiveAnswerService:
         request, local_result = _prepare_request(request)
         if local_result is not None:
             return local_result
+        if is_out_of_scope(request.question):
+            return _no_source_result(OUTSIDE_MATERIALS, attempts=0)
         matches = _best_matches(request)
         if not matches:
             return _no_source_result()
-        context_references = _expand_context(matches, request.language)
+        context_references = _answer_context(request, matches)
         return _extractive_result(
             matches[0],
             context_references=context_references,
+            section_overview=bool(request.material_section),
         )
 
 
@@ -215,6 +239,10 @@ class GroundedAnswerService:
         request, local_result = _prepare_request(request)
         if local_result is not None:
             return local_result
+        if is_out_of_scope(request.question):
+            result = _no_source_result(OUTSIDE_MATERIALS, attempts=0)
+            self._store(request, result, None, generated=False)
+            return result
         cached = self.cache.get_exact(
             request.cache_question,
             request.language,
@@ -223,24 +251,19 @@ class GroundedAnswerService:
         if cached is not None:
             return _result_from_cache(cached)
 
-        if is_out_of_scope(request.question):
-            result = _no_source_result(
-                "Этот вопрос находится вне базы ПДД. Уточните дорожную ситуацию или правило."
-            )
-            self._store(request, result, None, generated=False)
-            return result
-
-        if not tokenize(request.search_question):
+        if not request.material_section and not tokenize(request.search_question):
             return _no_source_result()
-        query_embedding = self._query_embedding(request)
+        query_embedding = None if request.material_section else self._query_embedding(request)
         matches = _best_matches(request, query_embedding)
         if not matches:
             result = _no_source_result()
             self._store(request, result, query_embedding, generated=False)
             return result
         match = matches[0]
-        context_references = _expand_context(matches, request.language)
-        extractive = _extractive_result(match, context_references=context_references)
+        context_references = _answer_context(request, matches)
+        extractive = _extractive_result(
+            match, context_references=context_references, section_overview=bool(request.material_section),
+        )
 
         if query_embedding is not None and not request.previous_questions and not CONTEXTUAL_QUESTION.search(request.question):
             cached = self.cache.get_semantic(
@@ -355,15 +378,46 @@ def _prepare_request(request: AnswerRequest) -> tuple[AnswerRequest, AnswerResul
         return request, None
 
     references = LawReference.objects.filter(is_active=True, language=request.language)
-    anchor = FEATURED_ANCHORS.get(normalize_question(question))
+    normalized = normalize_question(question)
+    if PDD_INTRO.fullmatch(normalized):
+        introduction = references.filter(title=MAIN_RULES_SECTION, paragraph="z22").first()
+        if introduction is not None:
+            result = _direct_reference_result(introduction)
+            if result.status == "answered":
+                return request, replace(
+                    result,
+                    short_answer="ПДД — это Правила дорожного движения.",
+                    explanation=re.sub(r"^\d+\.\s*", "", result.short_answer),
+                )
+            return request, result
+
+    if overview := SECTION_OVERVIEW.fullmatch(normalized):
+        name = overview[1]
+        titles = list(references.order_by().values_list("title", flat=True).distinct())
+        section = next((title for title in titles if normalize_question(title) == name), None)
+        if section is None:
+            aliases = [
+                title for title in titles
+                if name in (
+                    normalize_question(title).removeprefix("глава "),
+                    normalize_question(re.sub(r"^Глава \d+\.\s*", "", title)),
+                )
+            ]
+            if len(aliases) == 1:
+                section = aliases[0]
+        if section is None:
+            return request, _no_source_result("Укажите название главы или выберите её в оглавлении ПДД.")
+        return replace(request, material_section=section, previous_questions=()), None
+
+    anchor = FEATURED_ANCHORS.get(normalized)
     if anchor is not None:
         reference = references.filter(paragraph=anchor).first()
         if reference is not None:
             return request, _direct_reference_result(reference)
 
-    if STOPPING_COMPARISON.fullmatch(normalize_question(question)):
+    if STOPPING_COMPARISON.fullmatch(normalized):
         definitions = list(references.filter(
-            title="Глава 1. Общие положения", paragraph__in=("z33", "z84")
+            title=MAIN_RULES_SECTION, paragraph__in=("z33", "z84")
         ).order_by("source_order", "pk"))
         if len(definitions) == 2:
             result = _direct_reference_result(definitions[0])
@@ -401,6 +455,17 @@ def _best_matches(
     query_embedding: Sequence[float] | None = None,
 ) -> list[RetrievalMatch]:
     references = LawReference.objects.filter(language=request.language, is_active=True)
+    if request.material_section:
+        section = list(references.filter(title=request.material_section).defer("embedding").order_by("source_order", "pk"))
+        overview = section[:4]
+        if request.material_section == MAIN_RULES_SECTION:
+            overview = [reference for reference in section if reference.paragraph in {"z22", "z23", "z33", "z84"}] or overview
+        later = [reference for reference in section if reference not in overview]
+        topics = [reference for reference in later if PRIMARY_CLAUSE_RE.match(reference.text)] or later
+        if len(topics) > 6:
+            topics = [topics[index * (len(topics) - 1) // 5] for index in range(6)]
+        overview.extend(topics)
+        return [RetrievalMatch(reference, score=1.0, lexical_score=1.0) for reference in overview]
     if query_embedding is None or connection.vendor == "postgresql":
         references = references.defer("embedding")
     matches = hybrid_rank_references(request.search_question, references, query_embedding)
@@ -415,6 +480,12 @@ def _best_matches(
     if matches[0].exact_identifier and len(question_sign_codes(request.question)) == 1:
         return [match for match in matches[:6] if match.exact_identifier or match.lexical_score >= 0.65]
     return [match for match in matches[:6] if match.score >= floor]
+
+
+def _answer_context(request: AnswerRequest, matches: Sequence[RetrievalMatch]) -> list[LawReference]:
+    if request.material_section:
+        return [match.reference for match in matches]
+    return _expand_context(matches, request.language)
 
 
 def _expand_context(
@@ -444,7 +515,7 @@ def _expand_context(
         add(match.reference)
     for match in matches[:4]:
         if match.reference.title in SIGN_SECTIONS or (
-            match.reference.title == "Глава 1. Общие положения" and match.reference.article_number == "2"
+            match.reference.title == MAIN_RULES_SECTION and match.reference.article_number == "2"
         ):
             continue
         siblings = LawReference.objects.filter(
@@ -469,11 +540,12 @@ def _find_quote_reference(
     )
 
 
-def _no_source_result(explanation: str | None = None) -> AnswerResult:
+def _no_source_result(explanation: str | None = None, *, attempts: int = 1) -> AnswerResult:
     return AnswerResult(
         status="no_source",
         short_answer="Официальный пункт не найден.",
-        explanation=explanation or "Переформулируйте вопрос или уточните дорожную ситуацию.",
+        explanation=explanation or "В материалах ПДД Казахстана не нашлось правила, на которое можно сослаться в ответе.",
+        attempts=attempts,
     )
 
 
@@ -481,6 +553,7 @@ def _extractive_result(
     match: RetrievalMatch,
     attempts: int = 1,
     context_references: Sequence[LawReference] | None = None,
+    section_overview: bool = False,
 ) -> AnswerResult:
     related_references = _related_list_references(
         match.reference,
@@ -503,13 +576,23 @@ def _extractive_result(
             guardrail_risk_score=guardrail.risk_score,
             attempts=attempts,
         )
+    explanation = (
+        f"Найден пункт из раздела «{match.reference.title}». "
+        "Ниже приведена официальная формулировка без пересказа модели."
+    )
+    if section_overview:
+        excerpt_references = [
+            item for item in (context_references or ())
+            if item not in grounding_references and not item.text.rstrip().endswith(":")
+        ][:2]
+        excerpts = "\n\n".join(_short_answer(item.text) for item in excerpt_references)
+        if excerpts and GroundingGuardrail().evaluate(excerpts, excerpt_references).decision == "allow":
+            explanation = f"Другие фрагменты этого раздела:\n\n{excerpts}"
+
     return AnswerResult(
         status="answered",
         short_answer=short_answer,
-        explanation=(
-            f"Найден пункт из раздела «{match.reference.title}». "
-            "Ниже приведена официальная формулировка без пересказа модели."
-        ),
+        explanation=explanation,
         official_clause=match.reference,
         retrieval_score=match.score,
         guardrail_decision="allow",
