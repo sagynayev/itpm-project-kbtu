@@ -3,7 +3,7 @@ import re
 from django.contrib.auth import authenticate
 from django.conf import settings
 from django.db import transaction
-from django.db.models import F, Max, Min, Prefetch, Sum
+from django.db.models import F, Max, Prefetch, Sum
 from django.db.models.functions import Coalesce
 from rest_framework.exceptions import NotFound
 from rest_framework import status
@@ -25,7 +25,7 @@ from .serializers import (
 )
 from .services.answer_service import AnswerRequest, GroundedAnswerService
 from .services.conversation import is_follow_up, prepare_question
-from .services.learning_materials import ADILET_URL, FEATURED_QUESTIONS, public_references, sign_catalog
+from .services.learning_materials import ADILET_URL, FEATURED_QUESTIONS, material_titles, public_references, sign_catalog
 
 
 class HealthAPIView(APIView):
@@ -75,14 +75,11 @@ class MaterialsAPIView(APIView):
                 raise NotFound("Раздел ПДД не найден.")
             return Response({"title": section, "clauses": LawReferenceSerializer(clauses, many=True).data})
 
-        sections = references.order_by().values("title").annotate(
-            position=Min("source_order"), first_pk=Min("pk")
-        ).order_by("position", "first_pk")
         available = set(references.filter(paragraph__in=[
             anchor for _, anchor in FEATURED_QUESTIONS
         ]).values_list("paragraph", flat=True))
         return Response({
-            "sections": [item["title"] for item in sections],
+            "sections": material_titles(),
             "featured": [question for question, anchor in FEATURED_QUESTIONS if anchor in available],
             "source_url": ADILET_URL,
             "last_updated": references.aggregate(value=Max("last_updated"))["value"],

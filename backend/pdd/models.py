@@ -90,6 +90,7 @@ class Question(models.Model):
 class Answer(models.Model):
     class Status(models.TextChoices):
         ANSWERED = "answered", "Answered"
+        STUDY = "study", "Study guidance"
         INFO = "info", "Information"
         NO_SOURCE = "no_source", "No source"
         BLOCKED = "blocked", "Blocked"

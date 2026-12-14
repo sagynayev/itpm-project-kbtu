@@ -194,6 +194,17 @@ function AnswerView({ item, token }) {
       </section>
     </article>
   );
+  if (answer.status === "study") return (
+    <article className="answer-view">
+      <div className="question-card"><small>Ваш вопрос</small><h2>{question}</h2></div>
+      <section className="answer-card">
+        <div className="answer-card-head"><span className="ai-mark"><SparkIcon /></span><b>Подготовка по материалам ПДД</b></div>
+        <h3>{answer.short_answer}</h3>
+        {answer.explanation && <p>{answer.explanation}</p>}
+        <a className="study-action" href="#materials">Оглавление ПДД</a>
+      </section>
+    </article>
+  );
   if (answer.status === "no_source") return <article className="empty-result"><span className="empty-icon">?</span><p className="eyebrow">Источник не найден</p><h2>{question}</h2><p>{answer.explanation}</p><a className="study-action" href="#materials">Открыть материалы ПДД</a></article>;
   if (!answer.official_clause || answer.status !== "answered") return <article className="empty-result empty-result--danger"><span className="empty-icon">!</span><p className="eyebrow">Ответ не подтверждён</p><h2>{question}</h2><p>{answer.explanation || "Попробуйте уточнить дорожную ситуацию."}</p></article>;
   const clause = answer.official_clause;

@@ -4,6 +4,7 @@ from functools import lru_cache
 from pathlib import PurePosixPath
 
 from django.conf import settings
+from django.db.models import Min
 
 from pdd.models import LawReference
 
@@ -47,8 +48,32 @@ FEATURED_QUESTIONS = (
 )
 
 
-def public_references():
-    return LawReference.objects.filter(is_active=True, language="ru").order_by("source_order", "pk")
+def public_references(language="ru"):
+    return LawReference.objects.filter(is_active=True, language=language).order_by("source_order", "pk")
+
+
+def material_titles(language="ru"):
+    return list(public_references(language).exclude(title="").order_by().values("title").annotate(
+        first_position=Min("source_order"), first_reference=Min("pk"),
+    ).order_by("first_position", "first_reference").values_list("title", flat=True))
+
+
+def study_context(language="ru"):
+    titles = material_titles(language)
+    if not titles:
+        return ""
+    chapters = [
+        title for title in titles if title.startswith("Глава ")
+        and title not in SIGN_SECTIONS and "разметка" not in title.casefold()
+    ]
+    supplements = [title for title in titles if title not in chapters]
+    return "\n".join((
+        f"Число глав в основной части Правил дорожного движения Казахстана — {len(chapters)}.",
+        *chapters,
+        "В приложениях справочника доступны дорожные знаки и разметка.",
+        *supplements,
+        "На сайте можно читать главы, просматривать изображения знаков по номеру и разбирать примеры в чате.",
+    ))
 
 
 def parse_signs(reference):

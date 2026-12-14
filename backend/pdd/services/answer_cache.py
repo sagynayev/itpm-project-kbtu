@@ -103,6 +103,8 @@ class AnswerCacheService:
         normalized = normalize_question(question)
         if status == "no_source":
             ttl_seconds = settings.PDD_NO_SOURCE_CACHE_TTL_SECONDS
+        elif status == "study":
+            ttl_seconds = settings.PDD_FALLBACK_CACHE_TTL_SECONDS
         elif generated:
             ttl_seconds = settings.PDD_CACHE_TTL_SECONDS
         else:
