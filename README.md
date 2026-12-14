@@ -22,8 +22,10 @@
 
 - marketing landing с чётким позиционированием;
 - registration и token login;
-- профиль: имя, уровень, дата экзамена;
-- история вопросов;
+- профиль с именем, уровнем, датой экзамена и эмодзи-аватаром;
+- открытый справочник по главам ПДД и каталог знаков с изображениями из «Әділет»;
+- лента проверенных вопросов и локальные ответы на приветствия;
+- история диалогов с возможностью уточнить предыдущий вопрос;
 - retrieval по актуальному официальному тексту;
 - pgvector semantic search и HNSW-индекс;
 - hybrid retrieval: keyword + embeddings + локальный reranking;
@@ -34,24 +36,36 @@
 - feedback на ответы;
 - Django admin и guardrail logs;
 - автоматическая синхронизация ИПС «Әділет»;
-- JSONL snapshot: **883 фрагмента**, редакция **3 ноября 2026 года**;
+- JSONL snapshot с **935 фрагментами** редакции от 3 ноября 2026 года;
 - адаптивный React UI;
 - tests, GitHub Actions и Docker Compose.
 
 ## Быстрый запуск через Docker
 
-```powershell
-Copy-Item .env.example .env
+```bash
 docker compose up --build
 ```
 
-Открыть: `http://localhost:8080`. При старте backend применяет миграции и импортирует [официальный snapshot](data/pdd_official_ru.jsonl) в PostgreSQL.
+Откройте [localhost:8080](http://localhost:8080). Backend выполняет миграции и импортирует [снимок ПДД](data/pdd_official_ru.jsonl) в PostgreSQL с расширением pgvector. Для запуска справочника и ответов по официальному тексту ключ OpenAI не требуется.
 
-`docker compose config` проверен. Полную сборку образов нужно повторить на машине с запущенным Docker daemon.
+## Локальный предпросмотр без Docker
 
-## Локальная разработка
+Нужны Python 3.12+ и Node.js 20.19+. В macOS или Linux запустите из корня проекта:
 
-Backend — Python 3.12+:
+```bash
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r backend/requirements.txt
+npm --prefix frontend ci
+VITE_API_URL=/api npm --prefix frontend run build
+cd backend
+../.venv/bin/python manage.py migrate
+../.venv/bin/python manage.py import_pdd ../data/pdd_official_ru.jsonl
+FRONTEND_DIST=../frontend/dist ../.venv/bin/python manage.py runserver
+```
+
+Откройте [localhost:8000](http://localhost:8000). При отсутствии `DATABASE_URL` и `POSTGRES_HOST` используется локальная SQLite.
+
+## Локальная разработка в Windows
 
 ```powershell
 cd backend
@@ -68,6 +82,7 @@ Frontend — Node.js 20+:
 ```powershell
 cd frontend
 npm ci
+$env:VITE_API_URL = "http://localhost:8000/api"
 npm run dev
 ```
 
@@ -77,7 +92,7 @@ npm run dev
 
 ## Подключить OpenAI
 
-По умолчанию используется `gpt-6-luna` — недорогая модель для быстрых массовых запросов. Скопируйте `.env.example` в `.env` и вставьте только ключ:
+По умолчанию используется `gpt-6-luna`. Docker Compose читает `.env` в корне проекта. При запуске Django вручную задайте `OPENAI_API_KEY` в окружении процесса backend.
 
 ```dotenv
 OPENAI_API_KEY=ваш_ключ
@@ -85,11 +100,12 @@ OPENAI_API_KEY=ваш_ключ
 
 После перезапуска backend модель будет объяснять только найденный официальный фрагмент. Ответ принимается, только если модель вернула дословную подтверждающую цитату и прошла grounding guardrail. При пустом, неверном или временно недоступном ключе сервис автоматически возвращает детерминированный ответ по тому же источнику, поэтому основной сценарий не ломается.
 
-Для локальной разработки один раз построить или обновить векторы:
+После добавления ключа в Docker Compose перезапустите backend и постройте векторы:
 
-```powershell
-.\.venv\Scripts\python.exe backend\manage.py build_embeddings
-.\.venv\Scripts\python.exe backend\manage.py audit_knowledge_base --require-embeddings
+```bash
+docker compose up -d backend
+docker compose exec backend python manage.py build_embeddings
+docker compose exec backend python manage.py audit_knowledge_base --require-embeddings
 ```
 
 Команда обрабатывает только новые или изменённые пункты. На Render она запускается автоматически при deploy, если задан `OPENAI_API_KEY`.

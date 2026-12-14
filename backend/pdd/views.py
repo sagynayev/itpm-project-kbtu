@@ -1,7 +1,9 @@
 from django.contrib.auth import authenticate
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Max, Sum
+from django.db.models import F, Max, Min, Prefetch, Sum
+from django.db.models.functions import Coalesce
+from rest_framework.exceptions import NotFound
 from rest_framework import status
 from rest_framework.authtoken.models import Token
 from rest_framework.permissions import AllowAny
@@ -17,8 +19,11 @@ from .serializers import (
     QuestionHistorySerializer,
     RegisterSerializer,
     LearnerProfileSerializer,
+    LawReferenceSerializer,
 )
 from .services.answer_service import AnswerRequest, GroundedAnswerService
+from .services.conversation import is_follow_up, prepare_question
+from .services.learning_materials import ADILET_URL, FEATURED_QUESTIONS, public_references, sign_catalog
 
 
 class HealthAPIView(APIView):
@@ -37,17 +42,54 @@ class PublicStatsAPIView(APIView):
         return Response(
             {
                 "clauses": references.count(),
-                "embedded_clauses": references.filter(embedding__isnull=False).count(),
+                "embedded_clauses": references.filter(
+                    embedding__isnull=False,
+                    embedding_model=settings.OPENAI_EMBEDDING_MODEL,
+                    embedded_source_hash=F("source_hash"),
+                ).count(),
                 "cache_entries": cache.count(),
                 "cache_hits": cache.aggregate(value=Sum("hit_count"))["value"] or 0,
                 "source": "ИПС Әділет",
-                "source_url": "https://old.adilet.zan.kz/rus/docs/V2300033003",
+                "source_url": ADILET_URL,
                 "last_updated": references.aggregate(value=Max("last_updated"))["value"],
                 "guardrail_mode": "official-source-only",
                 "retrieval_mode": "hybrid-pgvector",
                 "pipeline_version": settings.PDD_PIPELINE_VERSION,
             }
         )
+
+
+class MaterialsAPIView(APIView):
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        references = public_references()
+        section = request.query_params.get("section")
+        if section:
+            clauses = list(references.filter(title=section).defer("embedding"))
+            if not clauses:
+                raise NotFound("Раздел ПДД не найден.")
+            return Response({"title": section, "clauses": LawReferenceSerializer(clauses, many=True).data})
+
+        sections = references.order_by().values("title").annotate(
+            position=Min("source_order"), first_pk=Min("pk")
+        ).order_by("position", "first_pk")
+        available = set(references.filter(paragraph__in=[
+            anchor for _, anchor in FEATURED_QUESTIONS
+        ]).values_list("paragraph", flat=True))
+        return Response({
+            "sections": [item["title"] for item in sections],
+            "featured": [question for question, anchor in FEATURED_QUESTIONS if anchor in available],
+            "source_url": ADILET_URL,
+            "last_updated": references.aggregate(value=Max("last_updated"))["value"],
+        })
+
+
+class RoadSignsAPIView(APIView):
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        return Response({"signs": list(sign_catalog()), "source_url": f"{ADILET_URL}#z837"})
 
 
 class RegisterAPIView(APIView):
@@ -106,6 +148,17 @@ class QuestionAPIView(APIView):
         serializer = AskQuestionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         text = serializer.validated_data["question"]
+        prepared, info = prepare_question(text)
+        follow_up = info is None and is_follow_up(prepared)
+        threads = Question.objects.filter(user=request.user, thread__isnull=True)
+        thread = None
+        previous_questions = ()
+        if thread_id := serializer.validated_data.get("thread_id"):
+            thread = threads.filter(pk=thread_id).first()
+            if thread is None:
+                raise NotFound("Диалог не найден.")
+            if follow_up:
+                previous_questions = _recent_questions(thread)
         profile, _ = LearnerProfile.objects.get_or_create(user=request.user)
 
         result = self.service_class().answer(
@@ -113,10 +166,13 @@ class QuestionAPIView(APIView):
                 question=text,
                 user_id=request.user.id,
                 experience_level=profile.experience_level,
+                previous_questions=previous_questions,
             )
         )
         with transaction.atomic():
-            question = Question.objects.create(user=request.user, text=text)
+            question = Question.objects.create(
+                user=request.user, text=text, thread=thread, is_follow_up=follow_up,
+            )
             answer = Answer.objects.create(
                 question=question,
                 status=result.status,
@@ -135,8 +191,38 @@ class QuestionAPIView(APIView):
         return Response(AnswerSerializer(answer).data, status=status.HTTP_201_CREATED)
 
     def get(self, request):
-        questions = Question.objects.filter(user=request.user).select_related(
-            "answer", "answer__law_reference"
-        )[:50]
-        return Response(QuestionHistorySerializer(questions, many=True).data)
+        threads = Question.objects.filter(user=request.user, thread__isnull=True).annotate(
+            last_activity=Coalesce(Max("replies__created_at"), "created_at"),
+        ).order_by("-last_activity", "-pk")
+        return Response(QuestionHistorySerializer(_with_answers(threads)[:50], many=True).data)
+
+
+class QuestionThreadAPIView(APIView):
+    def get(self, request, thread_id):
+        root = Question.objects.filter(pk=thread_id, user=request.user, thread__isnull=True).first()
+        if root is None:
+            raise NotFound("Диалог не найден.")
+        replies = root.replies.filter(user=request.user)
+        messages = Question.objects.filter(user=request.user, pk__in=[root.pk]) | replies
+        return Response(QuestionHistorySerializer(_with_answers(messages.order_by("pk")), many=True).data)
+
+
+def _with_answers(questions):
+    return questions.select_related("answer", "answer__law_reference").defer(
+        "answer__law_reference__embedding"
+    ).prefetch_related(Prefetch(
+        "answer__guardrail_logs", queryset=GuardrailLog.objects.order_by("-created_at"),
+        to_attr="ordered_guardrail_logs",
+    ))
+
+
+def _recent_questions(root):
+    replies = (
+        root.replies.filter(user_id=root.user_id)
+        .exclude(answer__status=Answer.Status.INFO)
+        .order_by("-pk")
+    )
+    topic = replies.filter(is_follow_up=False).first() or root
+    recent = replies.filter(pk__gt=topic.pk).values_list("text", flat=True)[:2]
+    return (topic.text, *reversed(list(recent)))
 

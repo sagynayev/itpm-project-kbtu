@@ -4,10 +4,19 @@ from dataclasses import dataclass
 from math import log, sqrt
 from typing import Iterable, Sequence
 
+from django.conf import settings
 from django.db import connection
+from django.db.models import F
 from pgvector.django import CosineDistance
 
 from pdd.models import LawReference
+from pdd.services.learning_materials import (
+    SIGN_CODE_RE,
+    SIGN_LOOKUP,
+    SIGN_SECTIONS,
+    parse_signs,
+    sign_codes,
+)
 
 
 TOKEN_RE = re.compile(r"[\w-]+", re.UNICODE)
@@ -17,10 +26,18 @@ OUT_OF_SCOPE_PATTERNS = (
     re.compile(r"\bсколько\b.*\bштраф", re.IGNORECASE),
     re.compile(r"\bкак\s+(?:быстрее\s+)?получить\b.*\bудостоверен", re.IGNORECASE),
     re.compile(r"\bстоимост\w*\b.*\bэкзамен", re.IGNORECASE),
-    re.compile(r"^\s*(?:привет|здравствуй(?:те)?|добрый\s+(?:день|вечер|утро))[!.?\s]*$", re.IGNORECASE),
-    re.compile(r"^\s*(?:спасибо|благодарю|пока|до\s+свидания)[!.?\s]*$", re.IGNORECASE),
-    re.compile(r"^\s*(?:кто\s+ты|что\s+ты\s+умеешь|расскажи\s+(?:анекдот|шутку))[!.?\s]*$", re.IGNORECASE),
+    re.compile(r"\b(?:срок\s+действия|замен\w*|продл\w*)\s+(?:водительск\w*\s+)?(?:прав\b|удостоверен\w*)", re.IGNORECASE),
+    re.compile(r"^\s*(?:кто(?:\s+сейчас)?|как\s+зовут)\s+(?:является\s+)?(?:президент|премьер-министр)\w*\b", re.IGNORECASE),
+    re.compile(
+        r"^\s*(?:(?:как|где|у кого)\s+)?(?:мне\s+)?(?:купить|продать)\b.*"
+        r"\b(?:автомобил|машин|мотоцикл)\w*\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"^\s*расскажи\s+(?:анекдот|шутку)[!.?\s]*$", re.IGNORECASE),
 )
+SIGN_WORD = re.compile(r"\b(?:знак\w*|табличк\w*)\b", re.IGNORECASE)
+DEFINITION_INTENT = re.compile(r"\b(?:в чем разница|чем отлича\w*|что (?:такое|означает|значит)|разница между)\b", re.IGNORECASE)
+DEFINITION_TEXT = re.compile(r"^\d{1,2}\)\s*(.*?)\s+[-–—]\s*")
 CHAPTER_HINTS = (
     (
         re.compile(
@@ -39,8 +56,9 @@ CHAPTER_HINTS = (
         "Глава 12.",
     ),
     (re.compile(r"автомагистрал", re.IGNORECASE), "Глава 16."),
+    (re.compile(r"скорост\w*.*(?:жил\w* зон\w*|дворов)", re.IGNORECASE), "Глава 10."),
     (re.compile(r"жилой зон|жилая зон", re.IGNORECASE), "Глава 17."),
-    (re.compile(r"развор|перестро|задн\w* ход|сигнал поворот|маневр", re.IGNORECASE), "Глава 8."),
+    (re.compile(r"развор|разворач|перестро|задн\w* ход|сигнал поворот|поворотник|маневр", re.IGNORECASE), "Глава 8."),
     (re.compile(r"пешеход|бел\w* трост", re.IGNORECASE), "Глава 14."),
     (re.compile(r"перекр[её]ст", re.IGNORECASE), "Глава 13."),
     (re.compile(r"полос|расположен\w* транспорт", re.IGNORECASE), "Глава 9."),
@@ -57,6 +75,16 @@ CHAPTER_HINTS = (
 )
 
 INTENT_BOOSTS = (
+    (
+        re.compile(
+            r"(?=.*(?:красн\w*|ж[её]лт\w*))(?=.*(?:зел[её]н\w*\s+стрелк|дополнительн\w+\s+секци))",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"в направлении стрелки, включенной в дополнительной секции одновременно с желтым или красным", re.IGNORECASE
+        ),
+        0.74,
+    ),
     (
         re.compile(r"(?:на|при)\s+красн\w*|красн\w*\s+сигнал", re.IGNORECASE),
         re.compile(r"красн\w*\s+сигнал.*запрещ|зел[её]н\w*\s+стрелк.*дополнительн", re.IGNORECASE),
@@ -75,13 +103,63 @@ INTENT_BOOSTS = (
     (
         re.compile(r"пешеход\w*\s+переход|перед\s+переход", re.IGNORECASE),
         re.compile(r"пешеход\w*\s+переход|уступает\s+дорогу\s+пешеход", re.IGNORECASE),
-        0.18,
+        0.10,
+    ),
+    (
+        re.compile(r"(?:развор|разворач).*пешеход", re.IGNORECASE),
+        re.compile(r"на пешеходных переходах и перекрестках по линии тротуаров", re.IGNORECASE),
+        0.38,
+    ),
+    (
+        re.compile(r"обгон.*(?:железнодорож|переезд)|(?:железнодорож|переезд).*обгон", re.IGNORECASE),
+        re.compile(r"на железнодорожных переездах и ближе ста метров перед ними", re.IGNORECASE),
+        0.38,
+    ),
+    (
+        re.compile(r"(?:когда|в каких случаях).*аварийн.*сигнал", re.IGNORECASE),
+        re.compile(r"^\d+\. Аварийная световая сигнализация включается:", re.IGNORECASE),
+        0.26,
+    ),
+    (
+        re.compile(r"поворотник\w*|(?:сигнал\w* |указател\w* )поворот", re.IGNORECASE),
+        re.compile(
+            r"перед началом выполнения маневра.*подает сигналы|"
+            r"подача сигнала указателями поворота.*заблаговременно",
+            re.IGNORECASE,
+        ),
+        0.55,
+    ),
+    (
+        re.compile(r"(?:кому|уступ\w*).*поворот.*налево", re.IGNORECASE),
+        re.compile(r"при повороте налево или развороте.*уступает дорогу транспортным средствам", re.IGNORECASE),
+        0.42,
+    ),
+    (
+        re.compile(r"(?:где|перед чем).*останов\w*.*переезд", re.IGNORECASE),
+        re.compile(r"водитель останавливается у стоп-линии.*у границы железнодорожного переезда", re.IGNORECASE),
+        0.48,
+    ),
+    (
+        re.compile(r"кто.*(?:приоритет|преимущест).*нерегулируем\w*\s+перекр", re.IGNORECASE),
+        re.compile(r"^\d+\. На перекрестке (?:равнозначных|неравнозначных) дорог", re.IGNORECASE),
+        0.36,
+    ),
+    (
+        re.compile(r"кто.*обуч\w*.*вождени", re.IGNORECASE),
+        re.compile(r"обучающий имеет при себе соответствующее квалификационное свидетельство", re.IGNORECASE),
+        0.50,
+    ),
+    (
+        re.compile(r"скорост\w*.*(?:жил\w* зон\w*|дворов)", re.IGNORECASE),
+        re.compile(r"в жилых зонах и на дворовых территориях со скоростью", re.IGNORECASE),
+        0.65,
     ),
 )
 STOP_WORDS = {
     "как", "что", "где", "кто", "когда", "какой", "какая", "какие", "это", "или",
     "при", "для", "если", "мне", "надо", "можно",
     "нужно", "должен", "должна", "дороге", "дорога", "правило", "правила", "пдд",
+    "означает", "значит", "такое", "отличается", "отличаются", "между", "разница",
 }
 RUSSIAN_SUFFIXES = (
     "ается", "яется", "иться", "аться", "яться", "ются", "ится", "ется",
@@ -115,6 +193,11 @@ class RetrievalMatch:
     score: float
     lexical_score: float = 0.0
     semantic_score: float = 0.0
+    exact_identifier: bool = False
+
+
+def question_sign_codes(question: str) -> set[str]:
+    return set(SIGN_CODE_RE.findall(question.casefold())) if SIGN_WORD.search(question) else set()
 
 
 def rank_references(question: str, references: Iterable[LawReference]) -> list[RetrievalMatch]:
@@ -126,24 +209,26 @@ def rank_references(question: str, references: Iterable[LawReference]) -> list[R
     if any(pattern.search(question) for pattern in OUT_OF_SCOPE_PATTERNS):
         return []
 
-    question_tokens = tokenize(question)
+    searchable_question = re.sub(r"\bразворачив\w*\b", "разворот", question, flags=re.IGNORECASE)
+    question_tokens = tokenize(searchable_question)
     if not question_tokens:
         return []
 
     reference_list = list(references)
     chapter_hint = next((chapter for pattern, chapter in CHAPTER_HINTS if pattern.search(question)), None)
-    if chapter_hint:
-        hinted = [reference for reference in reference_list if chapter_hint in reference.title]
-        if hinted:
-            reference_list = hinted
+    requested_codes = question_sign_codes(question)
+    definition_intent = DEFINITION_INTENT.search(question.casefold().replace("ё", "е"))
 
     prepared = []
     document_frequency: Counter[str] = Counter()
+    parent_terms = {}
     for reference in reference_list:
         title_tokens = tokenize(reference.title)
         document_tokens = tokenize(reference.text)
         prepared.append((reference, title_tokens, document_tokens))
         document_frequency.update(title_tokens | document_tokens)
+        if PRIMARY_CLAUSE_RE.match(reference.text) and reference.text.rstrip().endswith(":"):
+            parent_terms[reference.title, reference.article_number] = document_tokens
 
     corpus_size = max(len(prepared), 1)
     weights = {
@@ -152,24 +237,49 @@ def rank_references(question: str, references: Iterable[LawReference]) -> list[R
     }
     total_weight = sum(weights.values()) or 1
 
-    matches: list[RetrievalMatch] = []
+    matches: list[tuple[bool, float, RetrievalMatch]] = []
     for reference, title_tokens, document_tokens in prepared:
+        signs = parse_signs(reference)
+        exact_sign = any(requested_codes & sign_codes(numbers) for numbers, _, _ in signs)
+        if exact_sign:
+            matches.append((True, 1.0, RetrievalMatch(reference, 1.0, exact_identifier=True)))
+            continue
         overlap = question_tokens & document_tokens
         title_overlap = question_tokens & title_tokens
-        if not overlap and not title_overlap:
+        intent = _intent_boost(question, reference)
+        if not overlap and not title_overlap and intent < 0.3:
             continue
         body_recall = sum(weights[token] for token in overlap) / total_weight
         title_recall = sum(weights[token] for token in title_overlap) / total_weight
-        score = body_recall + title_recall * 0.22
-        if chapter_hint:
-            score += 0.22
-        score += _intent_boost(question, reference)
+        context = parent_terms.get((reference.title, reference.article_number), set())
+        contextual_overlap = (question_tokens & context) - overlap
+        context_recall = sum(weights[token] for token in contextual_overlap) / total_weight
+        score = body_recall + title_recall * 0.22 + context_recall * 0.42
+        hinted_chapter = (
+            chapter_hint and reference.title.startswith(chapter_hint)
+            and reference.title not in SIGN_SECTIONS and "разметка" not in reference.title.lower()
+        )
+        if hinted_chapter:
+            score += 0.37
+        if definition_intent:
+            if SIGN_WORD.search(question) and any(
+                name.casefold().replace("ё", "е") in question.casefold().replace("ё", "е")
+                for _, name, _ in signs
+            ):
+                score += 1.25
+            elif reference.title == "Глава 1. Общие положения":
+                definition = _defined_term_tokens(reference.text)
+                if definition and definition <= question_tokens:
+                    score += 0.85
+        score += intent
         if PRIMARY_CLAUSE_RE.match(reference.text):
             score += 0.035
-        score = min(1.0, score)
-        matches.append(RetrievalMatch(reference=reference, score=score))
+        matches.append((False, score, RetrievalMatch(reference=reference, score=min(1.0, score))))
 
-    return sorted(matches, key=lambda match: (-match.score, match.reference.pk))
+    matches.sort(key=lambda item: (not item[0], -item[1], item[2].reference.pk))
+    if requested_codes and SIGN_LOOKUP.fullmatch(question):
+        return [item for exact, _, item in matches if exact]
+    return [item for _, _, item in matches]
 
 
 def hybrid_rank_references(
@@ -181,9 +291,9 @@ def hybrid_rank_references(
     """Fuse lexical and vector candidates, then rerank without another LLM call."""
     reference_list = list(references)
     lexical = rank_references(question, reference_list)
-    if query_embedding is None:
+    if query_embedding is None or SIGN_LOOKUP.fullmatch(question):
         return [
-            RetrievalMatch(item.reference, item.score, lexical_score=item.score)
+            RetrievalMatch(item.reference, item.score, lexical_score=item.score, exact_identifier=item.exact_identifier)
             for item in lexical
         ]
 
@@ -199,7 +309,8 @@ def hybrid_rank_references(
 
     reranked = []
     for reference_id, reference in reference_by_id.items():
-        lexical_score = lexical_by_id.get(reference_id, RetrievalMatch(reference, 0)).score
+        lexical_match = lexical_by_id.get(reference_id)
+        lexical_score = lexical_match.score if lexical_match else 0.0
         semantic_score = semantic_by_id.get(reference_id, RetrievalMatch(reference, 0)).score
         lexical_rrf = (
             61 / (60 + lexical_rank[reference_id]) if reference_id in lexical_rank else 0
@@ -208,7 +319,8 @@ def hybrid_rank_references(
             61 / (60 + semantic_rank[reference_id]) if reference_id in semantic_rank else 0
         )
         reciprocal_rank_score = (lexical_rrf + semantic_rrf) / 2
-        score = min(
+        exact_identifier = bool(lexical_match and lexical_match.exact_identifier)
+        score = 1.0 if exact_identifier else min(
             1.0,
             semantic_score * 0.54
             + lexical_score * 0.32
@@ -221,9 +333,12 @@ def hybrid_rank_references(
                 score=score,
                 lexical_score=lexical_score,
                 semantic_score=semantic_score,
+                exact_identifier=exact_identifier,
             )
         )
-    return sorted(reranked, key=lambda item: (-item.score, item.reference.pk))
+    return sorted(reranked, key=lambda item: (
+        not item.exact_identifier, -item.score, lexical_rank.get(item.reference.pk, candidate_limit + 1), item.reference.pk
+    ))
 
 
 def is_out_of_scope(question: str) -> bool:
@@ -235,8 +350,15 @@ def _intent_boost(question: str, reference: LawReference) -> float:
     return sum(
         boost
         for question_pattern, source_pattern, boost in INTENT_BOOSTS
-        if question_pattern.search(question) and source_pattern.search(searchable)
+        if question_pattern.search(question) and (
+            source_pattern.search(reference.text) or source_pattern.search(searchable)
+        )
     )
+
+
+def _defined_term_tokens(text: str) -> set[str]:
+    match = DEFINITION_TEXT.match(text)
+    return tokenize(match[1]) if match else set()
 
 
 def _semantic_matches(
@@ -244,18 +366,16 @@ def _semantic_matches(
     query_embedding: Sequence[float],
     limit: int,
 ) -> list[RetrievalMatch]:
-    embedded = [
-        reference
-        for reference in references
-        if reference.embedding is not None
-        and reference.embedded_source_hash == reference.source_hash
-    ]
-    if not embedded:
+    if not references:
         return []
     if connection.vendor == "postgresql":
-        ids = [reference.pk for reference in embedded]
         queryset = (
-            LawReference.objects.filter(pk__in=ids)
+            LawReference.objects.filter(
+                pk__in=[reference.pk for reference in references],
+                embedding__isnull=False,
+                embedding_model=settings.OPENAI_EMBEDDING_MODEL,
+                embedded_source_hash=F("source_hash"),
+            ).defer("embedding")
             .annotate(distance=CosineDistance("embedding", query_embedding))
             .order_by("distance")[:limit]
         )
@@ -268,14 +388,15 @@ def _semantic_matches(
             for reference in queryset
         ]
 
-    matches = [
-        RetrievalMatch(
-            reference=reference,
-            score=_cosine_similarity(reference.embedding, query_embedding),
-            semantic_score=_cosine_similarity(reference.embedding, query_embedding),
-        )
-        for reference in embedded
-    ]
+    matches = []
+    for reference in references:
+        if (
+            reference.embedding is not None
+            and reference.embedding_model == settings.OPENAI_EMBEDDING_MODEL
+            and reference.embedded_source_hash == reference.source_hash
+        ):
+            score = _cosine_similarity(reference.embedding, query_embedding)
+            matches.append(RetrievalMatch(reference, score, semantic_score=score))
     return sorted(matches, key=lambda item: (-item.score, item.reference.pk))[:limit]
 
 

@@ -21,6 +21,19 @@ class LearnerProfile(models.Model):
         default=ExperienceLevel.NOVICE,
     )
     exam_date = models.DateField(null=True, blank=True)
+    avatar = models.CharField(
+        max_length=16,
+        choices=[
+            ("learner", "Учусь"),
+            ("focused", "Собрался"),
+            ("thinking", "Разбираюсь"),
+            ("nervous", "Волнуюсь"),
+            ("confident", "Готов к экзамену"),
+            ("celebrating", "Экзамен сдан"),
+        ],
+        blank=True,
+        default="",
+    )
 
     def __str__(self) -> str:
         return f"{self.user.username}: {self.experience_level}"
@@ -35,6 +48,7 @@ class LawReference(models.Model):
     source_url = models.URLField(max_length=500)
     last_updated = models.DateField()
     source_hash = models.CharField(max_length=64, blank=True, default="")
+    source_order = models.PositiveIntegerField(default=0)
     is_active = models.BooleanField(default=True, db_index=True)
     embedding = VectorField(dimensions=768, null=True, blank=True)
     embedding_model = models.CharField(max_length=100, blank=True, default="")
@@ -62,6 +76,10 @@ class Question(models.Model):
         on_delete=models.CASCADE,
         related_name="pdd_questions",
     )
+    thread = models.ForeignKey(
+        "self", on_delete=models.CASCADE, null=True, blank=True, related_name="replies",
+    )
+    is_follow_up = models.BooleanField(default=False)
     text = models.TextField()
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -72,6 +90,7 @@ class Question(models.Model):
 class Answer(models.Model):
     class Status(models.TextChoices):
         ANSWERED = "answered", "Answered"
+        INFO = "info", "Information"
         NO_SOURCE = "no_source", "No source"
         BLOCKED = "blocked", "Blocked"
         ERROR = "error", "Error"
@@ -81,6 +100,7 @@ class Answer(models.Model):
         GENERATED = "generated", "OpenAI generated"
         EXACT_CACHE = "exact_cache", "Exact cache"
         SEMANTIC_CACHE = "semantic_cache", "Semantic cache"
+        LOCAL = "local", "Local response"
 
     question = models.OneToOneField(
         Question,

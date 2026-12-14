@@ -2,22 +2,22 @@
 
 ## Knowledge base
 
-The source of truth is the official Russian PDD act in ИПС «Әділет». The parser stores one addressable official fragment per `LawReference`, including its heading, point, anchor URL, effective date, and SHA-256. The current snapshot contains 883 active fragments. Removed fragments are marked inactive instead of remaining searchable.
+The source of truth is the official Russian PDD act in ИПС «Әділет». The parser stores each paragraph in source order with its heading, point, closest official anchor, effective date, and SHA-256. The rulebook, road sign catalogue, and answer service query the same active references. The catalogue links to the official illustrations listed in `data/pdd_sign_images.json`.
 
 `build_embeddings` sends only missing or changed active fragments to `text-embedding-3-small` in batches. Each 768-dimensional vector is stored beside the official fragment in Neon PostgreSQL through `pgvector`. HNSW indexes use cosine distance for both law fragments and cached questions.
 
 ## Request flow
 
-1. Normalize the question and check the exact shared cache. A hit makes no OpenAI call.
-2. Reject known out-of-scope or trivial patterns locally. These results are cached for 24 hours.
-3. Create one query embedding only when valid law vectors exist.
-4. Retrieve lexical candidates with token overlap/IDF and semantic candidates with cosine similarity.
-5. Locally rerank the union: 56% semantic similarity, 34% lexical score, 10% reciprocal-rank signal.
-6. For the selected official clause, check semantic answer cache at cosine similarity `0.965` or higher.
-7. Only a cache miss calls the generation model. It receives the question and one retrieved official fragment, never the whole database.
-8. Require a verbatim supporting quote and run the source-only grounding guardrail. Otherwise return the extractive fallback.
+1. Respond locally to greetings, help requests, verified questions, and direct lookups by sign number.
+2. Check the exact cache and handle known out-of-scope questions locally.
+3. Retrieve lexical candidates and use a query embedding when current vectors exist for the selected language and model.
+4. Rank exact sign identifiers first. For other candidates, combine cosine similarity, IDF-weighted lexical evidence, reciprocal rank, and matching rule patterns.
+5. Check the semantic answer cache for the selected clause at cosine similarity `0.965` or higher. Questions with numbers, negations, or exceptions use the exact cache.
+6. The generation model receives the best fragments and related subpoints. Its response requires a supporting quote from those sources. Strong local matches can produce an extractive answer if generation fails.
 
 The semantic cache is scoped by language, learner level, pipeline version, embedding model, selected law reference, and the current source hash. A law update automatically invalidates stale cached answers.
+
+Follow-ups use the latest topic and up to two intervening questions in the current dialogue. The context helps interpret the request. Official fragments supply the evidence for the answer. Context-dependent answers use an exact cache key that includes a digest of the selected questions.
 
 ## Cost controls
 

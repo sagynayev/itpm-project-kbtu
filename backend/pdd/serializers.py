@@ -29,7 +29,7 @@ class LearnerProfileSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = LearnerProfile
-        fields = ("username", "email", "display_name", "experience_level", "exam_date")
+        fields = ("username", "email", "display_name", "experience_level", "exam_date", "avatar")
 
 
 class LawReferenceSerializer(serializers.ModelSerializer):
@@ -48,16 +48,21 @@ class LawReferenceSerializer(serializers.ModelSerializer):
 
 class AskQuestionSerializer(serializers.Serializer):
     question = serializers.CharField(min_length=3, max_length=2000, trim_whitespace=True)
+    thread_id = serializers.IntegerField(min_value=1, required=False)
 
 
 class AnswerSerializer(serializers.ModelSerializer):
     official_clause = LawReferenceSerializer(source="law_reference", read_only=True)
+    question_id = serializers.IntegerField(read_only=True)
+    thread_id = serializers.SerializerMethodField()
     guardrail = serializers.SerializerMethodField()
 
     class Meta:
         model = Answer
         fields = (
             "id",
+            "question_id",
+            "thread_id",
             "status",
             "short_answer",
             "explanation",
@@ -68,7 +73,10 @@ class AnswerSerializer(serializers.ModelSerializer):
         )
 
     def get_guardrail(self, obj: Answer) -> dict:
-        log = obj.guardrail_logs.order_by("-created_at").first()
+        if hasattr(obj, "ordered_guardrail_logs"):
+            log = next(iter(obj.ordered_guardrail_logs), None)
+        else:
+            log = obj.guardrail_logs.order_by("-created_at").first()
         if log is None:
             return {"decision": "not_evaluated", "risk_score": None, "attempts": 1}
         return {
@@ -76,6 +84,9 @@ class AnswerSerializer(serializers.ModelSerializer):
             "risk_score": log.risk_score,
             "attempts": log.attempts,
         }
+
+    def get_thread_id(self, obj: Answer) -> int:
+        return obj.question.thread_id or obj.question_id
 
 
 class QuestionHistorySerializer(serializers.ModelSerializer):

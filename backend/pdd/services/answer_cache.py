@@ -15,7 +15,7 @@ from pdd.models import AnswerCache, LawReference
 
 
 SPACE_RE = re.compile(r"\s+")
-PUNCTUATION_RE = re.compile(r"[^\w\s]", re.UNICODE)
+PUNCTUATION_RE = re.compile(r"(?<!\d)\.|\.(?!\d)|[^\w\s.]", re.UNICODE)
 
 
 @dataclass(frozen=True)

@@ -58,6 +58,7 @@ class Command(BaseCommand):
                             "source_url": str(payload["source_url"]).strip(),
                             "last_updated": last_updated,
                             "source_hash": source_hash,
+                            "source_order": line_number,
                             "is_active": True,
                         },
                     )

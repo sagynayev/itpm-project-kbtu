@@ -1,10 +1,11 @@
 from datetime import date
 
 from django.contrib.auth import get_user_model
+from django.test import override_settings
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APITestCase
 
-from pdd.models import LawReference, LearnerProfile
+from pdd.models import LawReference, LearnerProfile, Question
 
 
 User = get_user_model()
@@ -47,6 +48,46 @@ class QuestionAPITests(APITestCase):
         self.assertEqual(response.data["status"], "no_source")
         self.assertIsNone(response.data["official_clause"])
 
+    @override_settings(OPENAI_API_KEY="")
+    def test_thread_carries_context_and_keeps_ordered_messages(self):
+        first = self.client.post(
+            "/api/questions/", {"question": "Как определяется приоритет на перекрёстке?"}, format="json",
+        )
+        thread_id = first.data["thread_id"]
+        separate = self.client.post("/api/questions/", {"question": "Почему?"}, format="json")
+        greeting = self.client.post(
+            "/api/questions/", {"question": "Спасибо!", "thread_id": thread_id}, format="json",
+        )
+        reply = self.client.post(
+            "/api/questions/", {"question": "Почему?", "thread_id": thread_id}, format="json",
+        )
+
+        self.assertEqual(first.data["question_id"], thread_id)
+        self.assertNotEqual(separate.data["thread_id"], thread_id)
+        self.assertEqual(separate.data["status"], "no_source")
+        self.assertEqual(greeting.data["status"], "info")
+        self.assertEqual(greeting.data["guardrail"]["attempts"], 0)
+        self.assertEqual(reply.data["thread_id"], thread_id)
+        self.assertEqual(reply.data["official_clause"]["id"], self.reference.id)
+        history = self.client.get("/api/questions/")
+        self.assertEqual([item["id"] for item in history.data], [thread_id, separate.data["thread_id"]])
+        messages = self.client.get(f"/api/questions/{thread_id}/")
+        self.assertEqual(
+            [item["id"] for item in messages.data],
+            [first.data["question_id"], greeting.data["question_id"], reply.data["question_id"]],
+        )
+
+    def test_cannot_read_or_continue_someone_elses_thread(self):
+        someone = User.objects.create_user(username="other-learner")
+        thread = Question.objects.create(user=someone, text="Вопрос другого пользователя")
+
+        self.assertEqual(self.client.get(f"/api/questions/{thread.pk}/").status_code, 404)
+        result = self.client.post(
+            "/api/questions/", {"question": "А если так?", "thread_id": thread.pk}, format="json",
+        )
+        self.assertEqual(result.status_code, 404)
+        self.assertFalse(thread.replies.exists())
+
     def test_question_requires_authentication(self):
         self.client.credentials()
         response = self.client.post(
@@ -60,9 +101,12 @@ class QuestionAPITests(APITestCase):
     def test_profile_can_be_updated(self):
         response = self.client.patch(
             "/api/profile/",
-            {"display_name": "Алимжан", "experience_level": "intermediate"},
+            {"display_name": "Алимжан", "experience_level": "intermediate", "avatar": "confident"},
             format="json",
         )
+        self.assertEqual(self.client.get("/api/profile/").data["avatar"], "confident")
+        invalid = self.client.patch("/api/profile/", {"avatar": "arbitrary"}, format="json")
+        self.assertEqual(invalid.status_code, 400)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["display_name"], "Алимжан")

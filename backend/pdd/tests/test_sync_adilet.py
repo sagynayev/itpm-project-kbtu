@@ -24,3 +24,20 @@ class AdiletRulesParserTests(SimpleTestCase):
         self.assertEqual(parser.rows[1]["article_number"], "100")
         self.assertEqual(parser.rows[1]["paragraph"], "z101")
         self.assertEqual(parser.effective_date().isoformat(), "2026-11-03")
+
+    def test_retains_clauses_without_anchors_and_links_to_official_parent(self):
+        parser = AdiletRulesParser()
+        parser.feed("""
+            <h3>Правила дорожного движения</h3>
+            <h3 id="z296">Глава 10. Скорость движения</h3>
+            <p id="z298">73. В населенных пунктах разрешается движение:</p>
+            <p>1) транспортных средств со скоростью не более 60 км/ч;</p>
+            <p class="note">Сноска.</p>
+            <h3 id="z679">Глава 5. Информационно-указательные знаки</h3>
+            <p>5.16.3 "Диагональный пешеходный переход".</p>
+            <h3 id="z837">Рис. 2. ДОРОЖНЫЕ ЗНАКИ</h3>
+            <p><table><tr><td><p>Подпись изображения</p></td></tr></table></p>
+        """)
+        self.assertEqual([row["paragraph"] for row in parser.rows], ["z298", "z298-p1", "sign-5.16.3"])
+        self.assertTrue(parser.rows[1]["source_url"].endswith("#z298"))
+        self.assertTrue(parser.rows[2]["source_url"].endswith("#z679"))

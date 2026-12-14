@@ -19,10 +19,19 @@ async function request(path, options = {}) {
 }
 
 export const getPublicStats = () => request("/public/stats/");
+export const getMaterials = (section, options = {}) => request(
+  `/public/materials/${section ? `?${new URLSearchParams({ section })}` : ""}`, options,
+);
+export const getRoadSigns = (options = {}) => request("/public/signs/", options);
 export const register = (credentials) => request("/auth/register/", { method: "POST", body: JSON.stringify(credentials) });
 export const login = (credentials) => request("/auth/login/", { method: "POST", body: JSON.stringify(credentials) });
-export const askQuestion = (token, question) => request("/questions/", { method: "POST", token, body: JSON.stringify({ question }) });
+export const askQuestion = (token, question, threadId) => request("/questions/", {
+  method: "POST",
+  token,
+  body: JSON.stringify(threadId ? { question, thread_id: threadId } : { question }),
+});
 export const getHistory = (token) => request("/questions/", { token });
+export const getThread = (token, threadId) => request(`/questions/${threadId}/`, { token });
 export const getProfile = (token) => request("/profile/", { token });
 export const updateProfile = (token, profile) => request("/profile/", { method: "PATCH", token, body: JSON.stringify(profile) });
 export const sendFeedback = (token, answerId, helpful) => request("/feedback/", {

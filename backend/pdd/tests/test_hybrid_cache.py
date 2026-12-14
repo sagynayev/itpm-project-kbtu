@@ -103,6 +103,31 @@ class HybridCacheTests(TestCase):
         self.assertEqual(self.embedder.calls, [])
         self.assertEqual(AnswerCache.objects.count(), 1)
 
+    def test_conversation_and_sign_lookup_use_no_ai_calls(self):
+        sign = LawReference.objects.create(
+            article_number="199",
+            paragraph="z611",
+            title="Глава 2. Знаки приоритета",
+            text='2.5 "Движение без остановки запрещено". Водитель останавливается перед стоп-линией.',
+            source_url="https://old.adilet.zan.kz/rus/docs/V2300033003#z611",
+            last_updated=date(2026, 1, 1),
+        )
+        service = GroundedAnswerService(self.generator, self.embedder)
+        for question in ("Привет! 👋", "Привет, на что ты умеешь отвечать?", "На какие вопросы ты отвечаешь?"):
+            with self.subTest(question=question):
+                result = service.answer(AnswerRequest(question, user_id=1))
+                self.assertEqual(result.status, "info")
+                self.assertIn("Әділет", result.short_answer)
+                self.assertIsNone(result.official_clause)
+
+        result = service.answer(AnswerRequest("Привет, что означает знак 2.5?", user_id=1))
+        self.assertEqual(result.official_clause, sign)
+        self.assertIn("стоп-линией", result.short_answer)
+        result = service.answer(AnswerRequest("Что означает знак 7.99?", user_id=1))
+        self.assertEqual(result.status, "no_source")
+        self.assertEqual(self.generator.calls, 0)
+        self.assertEqual(self.embedder.calls, [])
+
     def test_source_change_invalidates_exact_cache(self):
         service = GroundedAnswerService(self.generator, self.embedder)
         request = AnswerRequest("Нужно ли уступить пешеходу?", user_id=1)
@@ -114,3 +139,13 @@ class HybridCacheTests(TestCase):
 
         self.assertNotEqual(result.origin, "exact_cache")
         self.assertEqual(self.generator.calls, 2)
+
+    def test_weak_vector_match_is_not_an_answer_when_sources_are_insufficient(self):
+        class InsufficientGenerator:
+            def generate(self, request, references):
+                return GeneratedAnswer("insufficient", "", "", "")
+
+        service = GroundedAnswerService(InsufficientGenerator(), self.embedder)
+        result = service.answer(AnswerRequest("Полезны ли печеньки?", user_id=1))
+        self.assertEqual(result.status, "no_source")
+        self.assertIsNone(result.official_clause)

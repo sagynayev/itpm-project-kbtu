@@ -1,15 +1,18 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   askQuestion,
   getHistory,
+  getMaterials,
   getProfile,
   getPublicStats,
+  getThread,
   login,
   register,
   sendFeedback,
   updateProfile,
 } from "./api";
+import { AVATARS, QuestionRail, RoadSigns, Rulebook, materialsLink } from "./Materials";
 
 const SUGGESTIONS = [
   "Кому уступать на перекрёстке равнозначных дорог?",
@@ -18,9 +21,9 @@ const SUGGESTIONS = [
   "Нужно ли уступать пешеходу на нерегулируемом переходе?",
 ];
 
-function Logo({ inverse = false }) {
+function Logo({ inverse = false, onClick }) {
   return (
-    <a className={`brand ${inverse ? "brand--inverse" : ""}`} href="#top" aria-label="PDD Check — на главную">
+    <a className={`brand ${inverse ? "brand--inverse" : ""}`} href="#top" onClick={onClick} aria-label="PDD Check — на главную">
       <span className="brand-sign" aria-hidden="true"><i /><i /><i /></span>
       <span className="brand-word">PDD<small>CHECK</small></span>
     </a>
@@ -125,7 +128,7 @@ function Landing({ onAuth }) {
       <header className="hero-shell">
         <nav className="main-nav">
           <Logo inverse />
-          <div className="nav-links"><a href="#platform">Возможности</a><a href="#how">Как работает</a><a href="#source">Источник</a></div>
+          <div className="nav-links"><a href="#materials">Материалы ПДД</a><a href="#signs">Дорожные знаки</a><a href="#how">Как работает</a></div>
           <div className="nav-actions"><span className="language-chip">RU</span><button className="nav-login" onClick={() => onAuth("login")}>Войти</button></div>
         </nav>
 
@@ -146,7 +149,7 @@ function Landing({ onAuth }) {
           <div className="section-intro"><p className="eyebrow">Платформа</p><h2>Всё нужное для разбора<br />дорожной ситуации.</h2><p>Не заменяем официальный текст — сокращаем путь от вопроса до нужного правила.</p></div>
           <div className="feature-grid">
             <article><span className="feature-icon"><SparkIcon /></span><div><h3>Умный разбор</h3><p>GPT формулирует короткое объяснение только после поиска подходящего официального пункта.</p></div><b>01</b></article>
-            <article><span className="feature-icon"><BookIcon /></span><div><h3>Проверяемый источник</h3><p>У каждого ответа есть точный текст, дата редакции и ссылка на ИПС «Әділет».</p></div><b>02</b></article>
+            <article><span className="feature-icon"><BookIcon /></span><div><h3>Материалы ПДД</h3><p>Читайте <a className="feature-link" href="#materials">официальный справочник</a> по главам и сверяйтесь с <a className="feature-link" href="#signs">каталогом дорожных знаков</a>.</p></div><b>02</b></article>
             <article><span className="feature-icon"><ShieldIcon /></span><div><h3>Защита от догадок</h3><p>Если источник не найден или ответ не проходит проверку, сервис честно сообщает об этом.</p></div><b>03</b></article>
           </div>
         </section>
@@ -179,19 +182,30 @@ function AnswerView({ item, token }) {
   const [sourceOpen, setSourceOpen] = useState(false);
   const [rated, setRated] = useState(null);
   const { answer, question } = item;
-  const originLabels = { generated: "AI по источнику", exact_cache: "точный cache hit", semantic_cache: "семантический cache hit", extractive: "официальный текст" };
   async function rate(helpful) { setRated(helpful); try { await sendFeedback(token, answer.id, helpful); } catch { setRated(null); } }
 
-  if (answer.status === "no_source") return <article className="empty-result"><span className="empty-icon">?</span><p className="eyebrow">Источник не найден</p><h2>{question}</h2><p>{answer.explanation}</p><small>Добавьте дорожный объект, манёвр и участников ситуации.</small></article>;
-  if (answer.status === "blocked") return <article className="empty-result empty-result--danger"><span className="empty-icon">!</span><p className="eyebrow">Ответ остановлен guardrail</p><h2>{question}</h2><p>{answer.explanation}</p></article>;
+  if (answer.status === "info") return (
+    <article className="answer-view">
+      <div className="question-card"><small>Ваше сообщение</small><h2>{question}</h2></div>
+      <section className="answer-card">
+        <h3>{answer.short_answer}</h3>
+        {answer.explanation && <p>{answer.explanation}</p>}
+        <a className="study-action" href="#materials">Открыть материалы ПДД</a>
+      </section>
+    </article>
+  );
+  if (answer.status === "no_source") return <article className="empty-result"><span className="empty-icon">?</span><p className="eyebrow">Источник не найден</p><h2>{question}</h2><p>{answer.explanation}</p><a className="study-action" href="#materials">Открыть материалы ПДД</a></article>;
+  if (!answer.official_clause || answer.status !== "answered") return <article className="empty-result empty-result--danger"><span className="empty-icon">!</span><p className="eyebrow">Ответ не подтверждён</p><h2>{question}</h2><p>{answer.explanation || "Попробуйте уточнить дорожную ситуацию."}</p></article>;
+  const clause = answer.official_clause;
 
   return (
     <article className="answer-view">
-      <div className="answer-topline"><span><ShieldIcon /> Проверено официальным источником</span><b>{originLabels[answer.response_origin] || "официальный ответ"} · совпадение {Math.round(answer.retrieval_score * 100)}%</b></div>
+      <div className="answer-topline"><span><ShieldIcon /> Ответ по официальному источнику</span></div>
       <div className="question-card"><small>Ваш вопрос</small><h2>{question}</h2></div>
       <section className="answer-card"><div className="answer-card-head"><span className="ai-mark"><SparkIcon /></span><div><small>Ответ по официальному пункту</small><b>PDD Check</b></div></div><h3>{answer.short_answer}</h3><p>{answer.explanation}</p></section>
-      <button className="source-toggle" type="button" onClick={() => setSourceOpen(!sourceOpen)}><div><small>Официальный источник</small><strong>Пункт {answer.official_clause.article_number} · {answer.official_clause.title}</strong></div><span>{sourceOpen ? "−" : "+"}</span></button>
-      {sourceOpen && <div className="source-detail"><p>{answer.official_clause.text}</p><div><small>Редакция: {answer.official_clause.last_updated}</small><a href={answer.official_clause.source_url} target="_blank" rel="noreferrer">Открыть в ИПС «Әділет»</a></div></div>}
+      <button className="source-toggle" type="button" aria-expanded={sourceOpen} onClick={() => setSourceOpen(!sourceOpen)}><div><small>Официальный источник</small><strong>{clause.title}</strong></div><span>{sourceOpen ? "−" : "+"}</span></button>
+      {sourceOpen && <div className="source-detail"><p>{clause.text}</p><div><small>Редакция: {clause.last_updated}</small><a href={clause.source_url} target="_blank" rel="noreferrer">Открыть в ИПС «Әділет»</a></div></div>}
+      <a className="study-action answer-materials" href={materialsLink(clause.title, clause.paragraph)}>Читать этот фрагмент в ПДД</a>
       <div className="answer-feedback"><span>Ответ помог разобраться?</span><button className={rated === true ? "active" : ""} onClick={() => rate(true)}>Да</button><button className={rated === false ? "active" : ""} onClick={() => rate(false)}>Нет</button></div>
     </article>
   );
@@ -200,64 +214,226 @@ function AnswerView({ item, token }) {
 function ProfilePanel({ profile, onSave }) {
   const [draft, setDraft] = useState(profile);
   const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
   useEffect(() => setDraft(profile), [profile]);
-  async function submit(event) { event.preventDefault(); await onSave(draft); setSaved(true); setTimeout(() => setSaved(false), 1800); }
+
+  function change(field, value) {
+    setSaved(false);
+    setDraft((previous) => ({ ...previous, [field]: value }));
+  }
+
+  async function submit(event) {
+    event.preventDefault();
+    setSaving(true);
+    setError("");
+    try {
+      await onSave(draft);
+      setSaved(true);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
-    <section className="profile-panel"><p className="eyebrow">Личный кабинет</p><h1>Профиль водителя</h1><p>Настройте уровень подготовки. Официальный текст ответа при этом не меняется.</p><form onSubmit={submit}><div className="profile-grid"><label>Как к вам обращаться<input value={draft.display_name || ""} onChange={(event) => setDraft({ ...draft, display_name: event.target.value })} placeholder="Имя" /></label><label>Логин<input value={draft.username || ""} disabled /></label></div><div className="profile-grid"><label>Опыт<select value={draft.experience_level || "novice"} onChange={(event) => setDraft({ ...draft, experience_level: event.target.value })}><option value="novice">Начинающий</option><option value="intermediate">Продолжающий</option><option value="experienced">Опытный водитель</option></select></label><label>Дата экзамена<input type="date" value={draft.exam_date || ""} onChange={(event) => setDraft({ ...draft, exam_date: event.target.value || null })} /></label></div><button className="primary-button">{saved ? "Сохранено" : "Сохранить профиль"}</button></form></section>
+    <section className="profile-panel">
+      <h1>Профиль водителя</h1>
+      <form onSubmit={submit}>
+        <fieldset className="avatar-picker" disabled={saving}>
+          <legend>Аватар</legend>
+          <div>
+            {AVATARS.map(({ id, emoji, label }) => <label className="avatar-choice" key={id}>
+              <input type="radio" name="avatar" value={id} checked={(draft.avatar || "") === id} onChange={() => change("avatar", id)} />
+              <span className="avatar-emoji" aria-hidden="true">{emoji || (draft.display_name || draft.username || "?").slice(0, 2).toUpperCase()}</span>
+              <span>{label}</span>
+            </label>)}
+          </div>
+        </fieldset>
+        <div className="profile-grid">
+          <label>Как к вам обращаться<input value={draft.display_name || ""} onChange={(event) => change("display_name", event.target.value)} placeholder="Имя" /></label>
+          <label>Логин<input value={draft.username || ""} disabled /></label>
+        </div>
+        <div className="profile-grid">
+          <label>Опыт<select value={draft.experience_level || "novice"} onChange={(event) => change("experience_level", event.target.value)}>
+            <option value="novice">Начинающий</option><option value="intermediate">Продолжающий</option><option value="experienced">Опытный водитель</option>
+          </select></label>
+          <label>Дата экзамена<input type="date" value={draft.exam_date || ""} onChange={(event) => change("exam_date", event.target.value || null)} /></label>
+        </div>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <button className="primary-button" disabled={saving}>{saving ? "Сохраняем…" : saved ? "Сохранено" : "Сохранить профиль"}</button>
+      </form>
+    </section>
   );
 }
 
-function Workspace({ session, onLogout }) {
+function StudyView({ route, materials, onAsk }) {
+  if (route.view === "signs") return <RoadSigns onAsk={onAsk} />;
+  return <Rulebook key={route.hash} index={materials.index} indexError={materials.error}
+    onRetry={materials.reload} target={route} onAsk={onAsk} />;
+}
+
+function Workspace({ session, onLogout, route, navigate, materials, initialQuestion }) {
   const [view, setView] = useState("chat");
-  const [question, setQuestion] = useState("");
+  const [question, setQuestion] = useState(initialQuestion);
   const [history, setHistory] = useState([]);
-  const [activeItem, setActiveItem] = useState(null);
+  const [thread, setThread] = useState(null);
+  const [loadingThread, setLoadingThread] = useState(!initialQuestion);
   const [profile, setProfile] = useState({ username: session.username, experience_level: "novice" });
-  const [stats, setStats] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const composer = useRef(null);
+  const latestMessage = useRef(null);
 
   useEffect(() => {
-    Promise.all([getHistory(session.token), getProfile(session.token), getPublicStats()]).then(([items, userProfile, publicStats]) => {
-      setHistory(items); setProfile(userProfile); setStats(publicStats);
-      if (items[0]?.answer) setActiveItem({ question: items[0].text, answer: items[0].answer });
-    }).catch((loadError) => setError(loadError.message));
-  }, [session.token]);
+    let active = true;
+    getHistory(session.token).then(async (items) => {
+      if (!active) return;
+      setHistory((current) => [...current, ...items.filter((item) => !current.some((entry) => entry.answer?.id === item.answer?.id))]);
+      if (!initialQuestion && items[0]) {
+        const id = items[0].id;
+        const messages = await getThread(session.token, id);
+        if (active) setThread({ id, messages });
+      }
+    }).catch((loadError) => { if (active) setError(loadError.message); })
+      .finally(() => { if (active) setLoadingThread(false); });
+    getProfile(session.token).then((userProfile) => {
+      if (active) setProfile(userProfile);
+    }).catch((loadError) => { if (active) setError(loadError.message); });
+    return () => { active = false; };
+  }, [session.token, initialQuestion]);
 
   const name = profile.display_name || profile.username || session.username;
-  const initials = useMemo(() => name.slice(0, 2).toUpperCase(), [name]);
+  const avatar = AVATARS.find((item) => item.id === profile.avatar)?.emoji;
+  const currentView = route.view || view;
+  const featured = materials.index?.featured || [];
 
-  async function submit(event) {
-    event?.preventDefault();
-    const current = question.trim();
-    if (!current || busy) return;
-    setBusy(true); setError(""); setView("chat");
-    try {
-      const answer = await askQuestion(session.token, current);
-      const item = { question: current, answer };
-      setActiveItem(item);
-      setHistory((items) => [{ id: Date.now(), text: current, answer, created_at: new Date().toISOString() }, ...items]);
-      setQuestion("");
-    } catch (requestError) { setError(requestError.message); } finally { setBusy(false); }
+  useEffect(() => {
+    if (thread && currentView === "chat") latestMessage.current?.scrollIntoView({ block: "end" });
+  }, [thread, currentView]);
+
+  function showView(next) {
+    setView(next);
+    if (route.view) navigate("#top");
   }
 
-  function useSuggestion(value) { setQuestion(value); setTimeout(() => document.querySelector(".question-composer textarea")?.focus(), 0); }
-  async function saveProfile(nextProfile) { setProfile(await updateProfile(session.token, nextProfile)); }
-  function newQuestion() { setView("chat"); setActiveItem(null); setQuestion(""); }
+  async function submitQuestion(value) {
+    const current = value.trim();
+    if (current.length < 3 || busy || loadingThread) return;
+    setBusy(true);
+    setError("");
+    showView("chat");
+    try {
+      const answer = await askQuestion(session.token, current, thread?.id);
+      const message = { id: answer.question_id, text: current, answer };
+      setThread({ id: answer.thread_id, messages: [...(thread?.messages || []), message] });
+      setHistory((items) => {
+        const entry = items.find((item) => item.id === answer.thread_id) || message;
+        return [entry, ...items.filter((item) => item.id !== answer.thread_id)];
+      });
+      setQuestion((draft) => draft.trim() === current ? "" : draft);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function useSuggestion(value) {
+    showView("chat");
+    setQuestion(value);
+    requestAnimationFrame(() => composer.current?.focus());
+  }
+
+  async function saveProfile(nextProfile) {
+    setProfile(await updateProfile(session.token, nextProfile));
+  }
+
+  function newQuestion() {
+    showView("chat");
+    setThread(null);
+    setQuestion("");
+    setError("");
+    requestAnimationFrame(() => composer.current?.focus());
+  }
+
+  async function openThread(id) {
+    showView("chat");
+    if (thread?.id === id) return;
+    setLoadingThread(true);
+    setError("");
+    try {
+      const messages = await getThread(session.token, id);
+      setThread({ id, messages });
+      setQuestion("");
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setLoadingThread(false);
+    }
+  }
 
   return (
-    <div className="app-shell">
-      <header className="app-topbar"><Logo inverse /><div className="database-status"><span /> База ПДД <b>{stats?.last_updated || "подключается"}</b></div><button className="top-profile" onClick={() => setView("profile")}><span>{initials}</span><b>{name}</b></button></header>
+    <div className="app-shell" id="top">
+      <header className="app-topbar">
+        <Logo inverse onClick={() => showView("chat")} />
+        <QuestionRail questions={featured} busy={busy || loadingThread} onChoose={submitQuestion} />
+        <button className="top-profile" type="button" aria-label="Открыть профиль" onClick={() => showView("profile")}>
+          <span className={avatar ? "top-avatar" : ""}>{avatar || name.slice(0, 2).toUpperCase()}</span><b>{name}</b>
+        </button>
+      </header>
       <div className="app-layout">
-        <aside className="app-sidebar"><button className="new-question" onClick={newQuestion}><span>＋</span> Новый разбор</button><div className="history-list"><small>История</small>{history.slice(0, 10).map((item) => <button key={item.id} onClick={() => { setView("chat"); setActiveItem({ question: item.text, answer: item.answer }); }}><i className={item.answer?.status === "answered" ? "ok" : ""} />{item.text}</button>)}{!history.length && <p>Здесь появятся ваши вопросы.</p>}</div><div className="sidebar-footer"><button onClick={() => setView("profile")}>Настройки профиля</button><a href={stats?.source_url || "https://old.adilet.zan.kz/rus/docs/V2300033003"} target="_blank" rel="noreferrer">Официальный источник</a><button onClick={onLogout}>Выйти</button></div></aside>
-
+        <aside className="app-sidebar">
+          <button className="new-question" type="button" disabled={busy || loadingThread} onClick={newQuestion}><span>＋</span> Новый разбор</button>
+          <nav className="study-nav" aria-label="Подготовка к экзамену">
+            <a href="#materials" aria-current={currentView === "materials" ? "page" : undefined}><BookIcon /> Материалы ПДД</a>
+            <a href="#signs" aria-current={currentView === "signs" ? "page" : undefined}><RoadIcon /> Дорожные знаки</a>
+          </nav>
+          <div className="history-list"><small>История диалогов</small>
+            {history.slice(0, 10).map((item) => <button key={item.id} type="button" disabled={busy || loadingThread}
+              aria-current={thread?.id === item.id && currentView === "chat" ? "true" : undefined}
+              onClick={() => openThread(item.id)}><i className={item.answer?.status === "answered" ? "ok" : ""} />{item.text}</button>)}
+            {!history.length && <p>Здесь появятся ваши вопросы.</p>}
+          </div>
+          <div className="sidebar-footer">
+            <button type="button" onClick={() => showView("profile")}>Настройки профиля</button>
+            <button type="button" onClick={onLogout}>Выйти</button>
+          </div>
+        </aside>
         <main className="app-main">
-          {view === "profile" ? <ProfilePanel profile={profile} onSave={saveProfile} /> : <div className="question-workspace">
-            {!activeItem && <section className="question-welcome"><div className="welcome-label"><RoadIcon /> Категория B · разбор ПДД</div><h1>Какая ситуация<br />на дороге?</h1><p>Опишите её обычными словами. Мы сначала найдём официальный пункт, затем сформируем понятный ответ.</p><div className="suggestion-list">{SUGGESTIONS.map((item, index) => <button key={item} onClick={() => useSuggestion(item)}><span>{index + 1}</span>{item}<i>+</i></button>)}</div></section>}
-            {activeItem && <AnswerView item={activeItem} token={session.token} />}
-            {error && <p className="workspace-error">{error}</p>}
-            <form className="question-composer" onSubmit={submit}><div><small>Ваш вопрос</small><textarea rows="2" required value={question} onChange={(event) => setQuestion(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submit(); } }} placeholder="Например: где можно остановиться возле перекрёстка?" /></div><button disabled={busy || !question.trim()}>{busy ? <span className="spinner" /> : "Разобрать"}</button><p><ShieldIcon /> Ответ строится только по официальному источнику</p></form>
-          </div>}
+          {route.view ? <StudyView route={route} materials={materials} onAsk={useSuggestion} />
+            : view === "profile" ? <ProfilePanel profile={profile} onSave={saveProfile} />
+            : <div className="question-workspace">
+              {!thread && <section className="question-welcome">
+                <div className="welcome-label"><RoadIcon /> Категория B · разбор ПДД</div>
+                <h1>Какая ситуация<br />на дороге?</h1>
+                <p>Опишите её своими словами. Найдём нужный пункт ПДД и объясним его.</p>
+                <div className="suggestion-list">{SUGGESTIONS.map((item) => <button type="button" key={item} onClick={() => useSuggestion(item)}>{item}<i>+</i></button>)}</div>
+              </section>}
+              {thread && <section className="conversation-messages" aria-label="Сообщения диалога">
+                {thread.messages.map(({ id, text, answer }) => answer && (
+                  <AnswerView key={id} item={{ question: text, answer }} token={session.token} />
+                ))}
+                <div ref={latestMessage} className="conversation-end" />
+              </section>}
+              {loadingThread && <p className="conversation-loading" role="status">Загружаем диалог…</p>}
+              {error && <p className="workspace-error" role="alert">{error}</p>}
+              <form className="question-composer" onSubmit={(event) => { event.preventDefault(); submitQuestion(question); }}>
+                <div><label htmlFor="question-input">Ваш вопрос</label>
+                  <textarea id="question-input" ref={composer} rows="2" required minLength={3} maxLength={2000}
+                    value={question} onChange={(event) => setQuestion(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                        event.preventDefault();
+                        submitQuestion(question);
+                      }
+                    }} placeholder={thread ? "Задайте уточняющий вопрос…" : "Например: что означает знак 2.5?"} />
+                </div>
+                <button disabled={busy || loadingThread || question.trim().length < 3}>{busy ? "Ищем…" : "Разобрать"}</button>
+                <p><ShieldIcon /> Ответ строится по официальному источнику</p>
+              </form>
+            </div>}
         </main>
       </div>
     </div>
@@ -268,6 +444,68 @@ export default function App() {
   const token = localStorage.getItem("pdd-token");
   const [session, setSession] = useState(token ? { token, username: localStorage.getItem("pdd-username") || "Пользователь" } : null);
   const [authMode, setAuthMode] = useState(null);
-  function logout() { localStorage.removeItem("pdd-token"); localStorage.removeItem("pdd-username"); setSession(null); }
-  return <>{session ? <Workspace session={session} onLogout={logout} /> : <Landing onAuth={setAuthMode} />}{authMode && !session && <AuthModal initialMode={authMode} onClose={() => setAuthMode(null)} onAuthenticated={(payload) => { setSession(payload); setAuthMode(null); }} />}</>;
+  const [initialQuestion, setInitialQuestion] = useState("");
+  const [hash, setHash] = useState(window.location.hash);
+  const [index, setIndex] = useState(null);
+  const [indexError, setIndexError] = useState("");
+  const [retry, setRetry] = useState(0);
+  const [page, params] = hash.slice(1).split("?");
+  const view = page === "materials" || page === "signs" ? page : "";
+  const search = new URLSearchParams(params);
+  const route = { view, hash, section: search.get("section"), paragraph: search.get("paragraph") };
+  const needsIndex = Boolean(session || view === "materials");
+
+  useEffect(() => {
+    const syncHash = () => setHash(window.location.hash);
+    window.addEventListener("hashchange", syncHash);
+    return () => window.removeEventListener("hashchange", syncHash);
+  }, []);
+
+  useEffect(() => {
+    if (!needsIndex || index) return undefined;
+    const controller = new AbortController();
+    getMaterials(null, { signal: controller.signal }).then(setIndex).catch((error) => {
+      if (!controller.signal.aborted) setIndexError(error.message);
+    });
+    return () => controller.abort();
+  }, [needsIndex, index, retry]);
+
+  const materials = { index, error: indexError, reload: () => { setIndexError(""); setRetry((value) => value + 1); } };
+
+  function navigate(nextHash) {
+    setHash(nextHash);
+    window.location.hash = nextHash;
+  }
+
+  function logout() {
+    localStorage.removeItem("pdd-token");
+    localStorage.removeItem("pdd-username");
+    setInitialQuestion("");
+    setSession(null);
+  }
+
+  function askFromStudy(question) {
+    setInitialQuestion(question);
+    setAuthMode("register");
+  }
+
+  return <>
+    {session ? <Workspace session={session} onLogout={logout} route={route} navigate={navigate} materials={materials} initialQuestion={initialQuestion} />
+      : view ? <div id="top" className="public-study">
+        <header className="public-study-bar">
+          <Logo inverse />
+          <nav aria-label="Подготовка к экзамену">
+            <a href="#materials" aria-current={view === "materials" ? "page" : undefined}>Материалы ПДД</a>
+            <a href="#signs" aria-current={view === "signs" ? "page" : undefined}>Дорожные знаки</a>
+          </nav>
+          <button type="button" className="nav-login" onClick={() => setAuthMode("login")}>Войти</button>
+        </header>
+        <main><StudyView route={route} materials={materials} onAsk={askFromStudy} /></main>
+      </div> : <Landing onAuth={setAuthMode} />}
+    {authMode && !session && <AuthModal initialMode={authMode} onClose={() => { setAuthMode(null); setInitialQuestion(""); }} onAuthenticated={(payload) => {
+      setSession(payload);
+      setAuthMode(null);
+      if (initialQuestion) navigate("#top");
+    }} />}
+  </>;
 }
