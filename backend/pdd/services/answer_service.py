@@ -105,6 +105,7 @@ class GeneratedAnswer:
     supporting_quote: str
     search_query: str = ""
     clarification: str = ""
+    search_section: str = ""
 
 
 class AnswerService(Protocol):
@@ -131,9 +132,10 @@ ANSWER_SCHEMA = {
         "explanation": {"type": "string"},
         "supporting_quote": {"type": "string"},
         "search_query": {"type": "string"},
+        "search_section": {"type": "string"},
         "clarification": {"type": "string"},
     },
-    "required": ["status", "short_answer", "explanation", "supporting_quote", "search_query", "clarification"],
+    "required": ["status", "short_answer", "explanation", "supporting_quote", "search_query", "search_section", "clarification"],
     "additionalProperties": False,
 }
 
@@ -217,9 +219,12 @@ class OpenAIAnswerGenerator:
                 "на юридическом языке ПДД. Переформулируй по смыслу, замени бытовые слова официальными терминами, "
                 "сохрани объект, отрицание, номер знака, тип дороги и другие важные условия. "
                 "Это запрос для повторного поиска по всей базе, не добавляй в него ответ или угаданный номер пункта. "
+                "В search_section скопируй наиболее подходящий заголовок из оглавления для второго поиска. "
+                "Если вопрос понятен и в текущих источниках нет нужной строки, выбирай insufficient для повторного поиска. "
                 "clarification — когда сама ситуация допускает разные ответы и выбор зависит от неизвестной детали. "
                 "Для clarification и insufficient в поле clarification задай конкретный вопрос ученику, "
-                "который поможет выбрать между вариантами. Не утверждай в нём правила. "
+                "который поможет выбрать между вариантами. В чате пользователь может ответить текстом. "
+                "Не проси прислать изображение. Не утверждай в уточнении правила. "
                 "out_of_scope — когда тема не связана с ПДД Казахстана или их изучением. "
                 "Все неприменимые поля оставляй пустыми. "
                 "short_answer должен занимать до двух предложений."
@@ -250,6 +255,7 @@ class OpenAIAnswerGenerator:
             supporting_quote=_clean(payload["supporting_quote"], 600),
             search_query=_clean(payload.get("search_query", ""), 320),
             clarification=_clean(payload.get("clarification", ""), 350),
+            search_section=_clean(payload.get("search_section", ""), 255),
         )
 
 
@@ -390,6 +396,20 @@ class GroundedAnswerService:
             vector = query_embedding if same_query else self._query_embedding(current)
             expanded = _best_matches(current, vector, include_weak_candidates=True)
             matches = _merge_candidates(expanded, matches)
+            if generated.search_section:
+                chapter = list(LawReference.objects.filter(
+                    language=request.language, is_active=True, title=generated.search_section,
+                ).defer("embedding").order_by("source_order", "pk"))
+                if chapter:
+                    ranked = ([RetrievalMatch(ref, 0.0) for ref in chapter] if len(chapter) <= 15
+                              else rank_references(rewrite, chapter))
+                    # A compact chapter can be read in full. For long chapters retain
+                    # its best passages as well as both corpus-wide searches.
+                    candidates = [*matches[:5], *ranked[:15], *matches[5:]]
+                    by_id = {}
+                    for candidate in candidates:
+                        by_id.setdefault(candidate.reference.pk, candidate)
+                    matches = list(by_id.values())[:20]
             context_references = _answer_context(current, matches)
 
         if generated.status == "insufficient":

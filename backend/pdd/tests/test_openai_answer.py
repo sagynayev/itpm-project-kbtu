@@ -138,6 +138,20 @@ class OpenAIAnswerServiceTests(TestCase):
         self.assertIsNone(result.official_clause)
         self.assertIn("регулировщик", result.short_answer)
 
+    def test_retry_reads_selected_short_chapter_even_when_both_searches_miss(self):
+        source = self.reference
+
+        class Tutor:
+            def generate(self, request, references):
+                if source in references:
+                    return GeneratedAnswer("answered", source.text, "", source.text)
+                return GeneratedAnswer("insufficient", "", "", "", "обязанности водителя",
+                                       search_section=source.title)
+
+        with patch("pdd.services.answer_service._best_matches", return_value=[]):
+            result = GroundedAnswerService(Tutor()).answer(AnswerRequest("Кто уступает?", 1))
+        self.assertEqual((result.official_clause, result.attempts), (source, 2))
+
     @override_settings(PDD_RETRIEVAL_MIN_SCORE=1.0)
     def test_study_questions_get_the_outline_even_without_a_matching_clause(self):
         self.make_opening_clause()
