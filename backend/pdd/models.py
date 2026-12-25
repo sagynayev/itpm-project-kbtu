@@ -53,6 +53,7 @@ class LawReference(models.Model):
     embedding = VectorField(dimensions=768, null=True, blank=True)
     embedding_model = models.CharField(max_length=100, blank=True, default="")
     embedded_source_hash = models.CharField(max_length=64, blank=True, default="")
+    embedding_context_hash = models.CharField(max_length=64, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -91,6 +92,7 @@ class Answer(models.Model):
     class Status(models.TextChoices):
         ANSWERED = "answered", "Answered"
         STUDY = "study", "Study guidance"
+        CLARIFICATION = "clarification", "Needs clarification"
         INFO = "info", "Information"
         NO_SOURCE = "no_source", "No source"
         BLOCKED = "blocked", "Blocked"

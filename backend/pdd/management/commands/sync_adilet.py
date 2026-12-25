@@ -12,7 +12,7 @@ from pdd.models import LawReference
 from pdd.services.learning_materials import ADILET_URL, SIGN_CODE_RE, SIGN_DEFINITION, SIGN_SECTIONS
 
 
-POINT_RE = re.compile(r"^\s*(\d{1,3})\.\s+")
+POINT_RE = re.compile(r"^\s*(\d{1,3}(?:-\d+)?)\.\s+")
 DATE_RE = re.compile(r"\b(\d{2}\.\d{2}\.\d{4})\b")
 SPACE_RE = re.compile(r"\s+")
 

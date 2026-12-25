@@ -24,7 +24,11 @@ EXAMPLES = "Спросите о дорожных знаках, перекрёс�
 
 
 def is_follow_up(question: str) -> bool:
-    return bool(FOLLOW_UP.search(question.strip()))
+    return bool(FOLLOW_UP.search(question.strip()) or re.search(
+        r"^(?:а\s+(?:за|на|в|без|с)\s|(?:объясни(?:те)?\s+(?:проще|подробнее)|приведи(?:те)?\s+пример|"
+        r"где\s+это\s+написано|можно\s+подробнее|почему\s+так)\b)",
+        question.strip(), re.IGNORECASE,
+    ))
 
 
 def select_context(questions: tuple[str, ...]) -> tuple[str, ...]:

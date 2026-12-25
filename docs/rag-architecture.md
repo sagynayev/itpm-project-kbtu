@@ -13,7 +13,7 @@ The source of truth is the official Russian PDD act in ИПС «Әділет». 
 3. For other questions, retrieve lexical candidates and use a query embedding when current vectors exist. Luna can also receive a question without a strong rule match. The generation input includes the current table of contents and information about the study materials.
 4. Rank exact sign identifiers first. For other candidates, combine cosine similarity, IDF-weighted lexical evidence, reciprocal rank, and matching rule patterns.
 5. Check the semantic answer cache for the selected clause at cosine similarity `0.965` or higher. Questions with numbers, negations, or exceptions use the exact cache.
-6. The model receives the best fragments and related subpoints. Answers about specific rules require a supporting quote. Introductory explanations and study guidance can use the outline and document context. Strong local matches can produce an extractive answer if generation fails.
+6. The model receives ranked passages with their governing headings. When evidence is insufficient it returns a search query in PDD terminology. The server searches the corpus again, combines candidates from both searches and asks the model to answer the original question. A request can trigger at most two generation passes. If the situation remains ambiguous, a clarification is shown in the same thread. Rule answers require a verified supporting quote. Study guidance can use the outline.
 
 The semantic cache is scoped by language, learner level, pipeline version, embedding model, selected law reference, and the current source hash. A law update automatically invalidates stale cached answers.
 

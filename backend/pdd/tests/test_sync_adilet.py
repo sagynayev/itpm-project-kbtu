@@ -15,6 +15,18 @@ SAMPLE = """
 
 
 class AdiletRulesParserTests(SimpleTestCase):
+    def test_hyphenated_point_keeps_its_own_subpoints(self):
+        parser = AdiletRulesParser()
+        parser.feed("""
+            <h3>Правила дорожного движения</h3>
+            <h3>Глава 24. Дополнительные требования</h3>
+            <p id="z516">166. Первый пункт.</p>
+            <p id="z1097">168-1. Водители электрических самокатов двигаются по:</p>
+            <p>1) обочине;</p>
+            <p id="z522">169. Следующий пункт.</p>
+        """)
+        self.assertEqual([row["article_number"] for row in parser.rows], ["166", "168-1", "168-1", "169"])
+
     def test_extracts_only_pdd_section_and_keeps_parent_point(self):
         parser = AdiletRulesParser()
         parser.feed(SAMPLE)

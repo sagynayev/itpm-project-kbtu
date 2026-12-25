@@ -1,6 +1,7 @@
 import re
 from collections import Counter
 from dataclasses import dataclass
+from functools import lru_cache
 from math import log, sqrt
 from typing import Iterable, Sequence
 
@@ -10,6 +11,7 @@ from django.db.models import F
 from pgvector.django import CosineDistance
 
 from pdd.models import LawReference
+from pdd.services.chunks import parent_contexts
 from pdd.services.learning_materials import (
     SIGN_CODE_RE,
     SIGN_LOOKUP,
@@ -20,7 +22,12 @@ from pdd.services.learning_materials import (
 
 
 TOKEN_RE = re.compile(r"[\w-]+", re.UNICODE)
-PRIMARY_CLAUSE_RE = re.compile(r"^\s*\d{1,3}(?:-\d+)?\.\s+")
+PRIMARY_CLAUSE_RE = re.compile(r"^\s*(\d{1,3}(?:-\d+)?)\.\s+")
+SUBCLAUSE_RE = re.compile(r"^\s*(\d{1,3}(?:-\d+)?)\)\s+")
+CLAUSE_REQUEST = re.compile(
+    r"\b(?:пункт(?:а|е|у|ом)?|п\.)\s*№?\s*(\d{1,3}(?:-\d+)?)\b(?!\.\d)", re.IGNORECASE
+)
+SUBCLAUSE_REQUEST = re.compile(r"\b(?:подпункт(?:а|е|у|ом)?|пп\.)\s*№?\s*(\d{1,3}(?:-\d+)?)\b", re.IGNORECASE)
 OUT_OF_SCOPE_PATTERNS = (
     re.compile(r"\b(?:bfs|dfs|бфс|дфс|поиск\w*\s+в\s+(?:ширину|глубину))\b", re.IGNORECASE),
     re.compile(r"\bкакой\s+штраф\b", re.IGNORECASE),
@@ -52,7 +59,37 @@ SEARCH_ALIASES = (
         re.compile(rf"\bперекр[её]ст\w*[,\s]+{INACTIVE_TRAFFIC_LIGHT}\b", re.IGNORECASE),
         "нерегулируемый перекресток",
     ),
-    (re.compile(r"\bразворачив\w*\b", re.IGNORECASE), "разворот"),
+    (re.compile(r"\b(?:разворачив|разверну)\w*\b", re.IGNORECASE), "разворот"),
+    (re.compile(r"\b(?:ж\s*[/.-]?\s*д)\b", re.IGNORECASE), "железнодорожный"),
+    (re.compile(r"\bза\s+городом\b", re.IGNORECASE), "вне населенного пункта"),
+    (re.compile(r"\bв\s+городе\b", re.IGNORECASE), "в населенном пункте"),
+    (re.compile(r"\b(?:во?\s+двор(?:е|ах)|на\s+дворов\w+\s+территори\w+)\b", re.IGNORECASE), "на дворовой территории"),
+    (re.compile(r"\bза\s+рул[её]м\b", re.IGNORECASE), "при управлении транспортным средством"),
+    (re.compile(r"\bсда\w*\s+назад\b", re.IGNORECASE), "движение задним ходом"),
+    (re.compile(r"\b(?:километр\w*\s+в\s+час|км/ч(?:ас)?)\b", re.IGNORECASE), "скорость"),
+    (re.compile(r"\bсколько\s+(?:можно\s+)?(?:ехать|ездить)\b", re.IGNORECASE), "скорость"),
+)
+# Convert everyday terms into the vocabulary used in the rulebook before both
+# lexical retrieval and embedding. The original question still goes to the model.
+ROAD_TERMS = {
+    "аварийк": "аварийная световая сигнализация",
+    "автокресл": "детское удерживающее устройство",
+    "гололед": "гололедица",
+    "дтп": "дорожно-транспортное происшествие",
+    "зебр": "пешеходный переход",
+    "кирпич": "въезд запрещен",
+    "мигалк": "проблесковый маячок",
+    "мобильник": "телефон",
+    "пробк": "затор",
+    "сирен": "специальный звуковой сигнал",
+    "смартфон": "телефон",
+    "парковаться": "стоянка",
+    "трос": "гибкая сцепка",
+    "электросамокат": "электрический самокат",
+}
+ROAD_TERM_RE = re.compile(
+    r"\b(" + "|".join(ROAD_TERMS) + r")(?:а|е|и|у|ы|ой|ом|ах|ов|ами|ам|ою)?\b",
+    re.IGNORECASE,
 )
 CHAPTER_HINTS = (
     (
@@ -112,7 +149,7 @@ INTENT_BOOSTS = (
         0.22,
     ),
     (
-        re.compile(r"(?:где|мест).*запрещ.*останов|останов.*(?:возле|у|рядом).*перекр", re.IGNORECASE),
+        re.compile(r"(?:где|мест).*запрещ.*останов|(?:стоянк|останов).*(?:возле|у|рядом).*перекр", re.IGNORECASE),
         re.compile(r"остановка\s+запрещается|ближе\s+тридцати\s+метров|на\s+пересечении\s+проезжих", re.IGNORECASE),
         0.22,
     ),
@@ -228,64 +265,141 @@ def question_sign_codes(question: str) -> set[str]:
 def normalize_search_question(question: str) -> str:
     for pattern, term in SEARCH_ALIASES:
         question = pattern.sub(term, question)
-    return question
+    return ROAD_TERM_RE.sub(lambda match: ROAD_TERMS[match[1].casefold()], question)
+
+
+@lru_cache(maxsize=1)
+def _vocabulary(texts: tuple[str, ...]) -> set[str]:
+    words = {word for text in texts for word in TOKEN_RE.findall(text.casefold().replace("ё", "е"))}
+    words.update(ROAD_TERMS)
+    words.update({"поворотник", "электросамокате", "электросамоката", "электросамокаты"})
+    return words
+
+
+def _correct_spelling(question: str, vocabulary: set[str]) -> str:
+    """Repair a single misspelling only when the corpus yields one candidate."""
+    def correct(match: re.Match) -> str:
+        word = match[0].casefold().replace("ё", "е")
+        if word in vocabulary or word in STOP_WORDS:
+            return match[0]
+        candidates = set()
+        for index in range(len(word) + 1):
+            before, after = word[:index], word[index:]
+            if before + after[1:] in vocabulary:
+                candidates.add(before + after[1:])
+            if len(after) > 1:
+                swapped = before + after[1] + after[0] + after[2:]
+                if swapped in vocabulary:
+                    candidates.add(swapped)
+            for letter in "абвгдежзийклмнопрстуфхцчшщъыьэюя":
+                inserted = before + letter + after
+                replaced = before + letter + after[1:]
+                if inserted in vocabulary:
+                    candidates.add(inserted)
+                if replaced in vocabulary:
+                    candidates.add(replaced)
+            if len(candidates) > 1:
+                return match[0]
+        return next(iter(candidates), match[0])
+
+    return re.sub(r"\b[а-яё]{5,24}\b", correct, question, count=24, flags=re.IGNORECASE)
+
+
+@lru_cache(maxsize=4096)
+def _search_terms(text: str) -> frozenset[str]:
+    # Match noun and verb forms with the same root, keeping common negative
+    # prefixes (e.g. «регулируемый» / «нерегулируемый») distinct.
+    terms = set()
+    for word in TOKEN_RE.findall(text.casefold().replace("ё", "е")):
+        if len(word) <= 2 or word in STOP_WORDS:
+            continue
+        token = normalize_token(word)
+        if word.startswith(("останавлив", "остановит", "остановил")):
+            token = "остановк"
+        elif word.startswith(("запрещ", "нельзя")):
+            token = "запрещ"
+        elif word.startswith(("пристег", "перестро", "обгон", "буксир", "мига", "ослеп", "уступ")):
+            token = re.match(r"пристег|перестро|обгон|буксир|мига|ослеп|уступ", word)[0]
+        elif word.startswith("жил") and word[3:] in {"ая", "ой", "ую", "ых", "ые", "ом"}:
+            token = "жил"
+        terms.add(token)
+    return frozenset(terms)
+
+
+def _explicit_clause_matches(question: str, references: list[LawReference]) -> list[RetrievalMatch]:
+    numbers = set(CLAUSE_REQUEST.findall(question))
+    if not numbers:
+        return []
+    subpoints = set(SUBCLAUSE_REQUEST.findall(question))
+    matches = []
+    for reference in references:
+        primary = PRIMARY_CLAUSE_RE.match(reference.text)
+        if primary and primary[1] in numbers:
+            matches.append(RetrievalMatch(reference, 1.0, exact_identifier=True))
+        elif subpoints and reference.article_number in numbers and reference.title not in SIGN_SECTIONS:
+            subpoint = SUBCLAUSE_RE.match(reference.text)
+            if subpoint and subpoint[1] in subpoints:
+                matches.insert(0, RetrievalMatch(reference, 1.0, exact_identifier=True))
+    return matches
 
 
 def rank_references(question: str, references: Iterable[LawReference]) -> list[RetrievalMatch]:
-    """Rank references with a transparent token-overlap baseline.
-
-    This baseline is intentionally simple and deterministic. It gives the AI/ML
-    owner a measurable point of comparison before embeddings or reranking are added.
-    """
-    if any(pattern.search(question) for pattern in OUT_OF_SCOPE_PATTERNS):
-        return []
-
-    question = normalize_search_question(question)
-    question_tokens = tokenize(question)
-    if not question_tokens:
+    """Rank each passage with the headings that govern its subpoints."""
+    if is_out_of_scope(question):
         return []
 
     reference_list = list(references)
+    if clause_matches := _explicit_clause_matches(question, reference_list):
+        return clause_matches
+    vocabulary = _vocabulary(tuple(reference.text for reference in reference_list))
+    question = normalize_search_question(_correct_spelling(question, vocabulary))
+    question_tokens = _search_terms(question)
+    if not question_tokens:
+        return []
+
     chapter_hint = next((chapter for pattern, chapter in CHAPTER_HINTS if pattern.search(question)), None)
     requested_codes = question_sign_codes(question)
     definition_intent = DEFINITION_INTENT.search(question.casefold().replace("ё", "е"))
+    active_boosts = [(source, boost) for pattern, source, boost in INTENT_BOOSTS if pattern.search(question)]
 
     prepared = []
     document_frequency: Counter[str] = Counter()
-    parent_terms = {}
+    parents = parent_contexts(reference_list)
     for reference in reference_list:
-        title_tokens = tokenize(reference.title)
-        document_tokens = tokenize(reference.text)
-        prepared.append((reference, title_tokens, document_tokens))
+        title_tokens = _search_terms(reference.title)
+        document_tokens = _search_terms(reference.text)
         document_frequency.update(title_tokens | document_tokens)
-        if PRIMARY_CLAUSE_RE.match(reference.text) and reference.text.rstrip().endswith(":"):
-            parent_terms[reference.title, reference.article_number] = document_tokens
+        context = frozenset().union(*(_search_terms(item.text) for item in parents.get(reference.pk, ())))
+        prepared.append((reference, title_tokens, document_tokens, context))
 
     corpus_size = max(len(prepared), 1)
     weights = {
-        token: log((corpus_size + 1) / (document_frequency[token] + 1)) + 1
+        token: log((corpus_size + 1) / (document_frequency[token] + 1)) + 1 if document_frequency[token] else 1.5
         for token in question_tokens
     }
     total_weight = sum(weights.values()) or 1
 
     matches: list[tuple[bool, float, RetrievalMatch]] = []
-    for reference, title_tokens, document_tokens in prepared:
-        signs = parse_signs(reference)
+    for reference, title_tokens, document_tokens, context in prepared:
+        signs = parse_signs(reference) if requested_codes or definition_intent else []
         exact_sign = any(requested_codes & sign_codes(numbers) for numbers, _, _ in signs)
         if exact_sign:
             matches.append((True, 1.0, RetrievalMatch(reference, 1.0, exact_identifier=True)))
             continue
         overlap = question_tokens & document_tokens
         title_overlap = question_tokens & title_tokens
-        intent = _intent_boost(question, reference)
+        intent = sum(boost for pattern, boost in active_boosts if pattern.search(reference.text))
+        if requested_codes and reference.title in SIGN_SECTIONS and requested_codes & sign_codes(reference.text):
+            # A sign's definition and the paragraphs specifying its scope can
+            # be far apart. Range references such as 3.26–3.30 count too.
+            intent += 0.68
         if not overlap and not title_overlap and intent < 0.3:
             continue
         body_recall = sum(weights[token] for token in overlap) / total_weight
         title_recall = sum(weights[token] for token in title_overlap) / total_weight
-        context = parent_terms.get((reference.title, reference.article_number), set())
         contextual_overlap = (question_tokens & context) - overlap
         context_recall = sum(weights[token] for token in contextual_overlap) / total_weight
-        score = body_recall + title_recall * 0.22 + context_recall * 0.42
+        score = body_recall + title_recall * 0.28 + context_recall * 0.82
         hinted_chapter = (
             chapter_hint and reference.title.startswith(chapter_hint)
             and reference.title not in SIGN_SECTIONS and "разметка" not in reference.title.lower()
@@ -320,6 +434,8 @@ def hybrid_rank_references(
     candidate_limit: int = 24,
 ) -> list[RetrievalMatch]:
     """Fuse lexical and vector candidates, then rerank without another LLM call."""
+    if is_out_of_scope(question):
+        return []
     reference_list = list(references)
     lexical = rank_references(question, reference_list)
     if query_embedding is None or SIGN_LOOKUP.fullmatch(question):
@@ -352,13 +468,15 @@ def hybrid_rank_references(
         )
         reciprocal_rank_score = (lexical_rrf + semantic_rrf) / 2
         exact_identifier = bool(lexical_match and lexical_match.exact_identifier)
-        score = 1.0 if exact_identifier else min(
-            1.0,
+        combined = (
             semantic_score * 0.54
             + lexical_score * 0.32
             + reciprocal_rank_score * 0.08
-            + _intent_boost(question, reference),
+            + _intent_boost(question, reference)
         )
+        # Missing from one top-k list is not evidence against a candidate.
+        # Preserve strong matches, including exact terms outside the vector set.
+        score = 1.0 if exact_identifier else min(1.0, max(combined, lexical_score * 0.62, semantic_score * 0.78))
         reranked.append(
             RetrievalMatch(
                 reference=reference,

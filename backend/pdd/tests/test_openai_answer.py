@@ -1,12 +1,14 @@
 import json
 from datetime import date
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from django.test import TestCase, override_settings
 
 from pdd.models import LawReference
 from pdd.services.answer_service import (
     AnswerRequest,
+    GeneratedAnswer,
     GroundedAnswerService,
     OpenAIAnswerGenerator,
     _extractive_result,
@@ -98,6 +100,44 @@ class OpenAIAnswerServiceTests(TestCase):
         self.assertEqual(result.attempts, 0)
         self.assertEqual(len(client.responses.calls), 3)
 
+    def test_retry_searches_full_corpus_and_answers_original_question(self):
+        question = "А когда человек на зебре?"
+        reformulation = "Обязанность уступить дорогу пешеходам"
+        source = self.reference
+
+        class Tutor:
+            def generate(self, request, references):
+                if not request.refined_query:
+                    return GeneratedAnswer("insufficient", "", "", "", reformulation)
+                self.request = request
+                self.sources = list(references)
+                return GeneratedAnswer("answered", source.text, "", source.text)
+
+        tutor = Tutor()
+        with patch("pdd.services.answer_service._best_matches", side_effect=[
+            [], [RetrievalMatch(source, 0.81, lexical_score=0.7)],
+        ]) as search:
+            service = GroundedAnswerService(tutor)
+            result = service.answer(AnswerRequest(question, user_id=1))
+            cached = service.answer(AnswerRequest(question, user_id=2))
+        self.assertEqual([c.args[0].search_question for c in search.call_args_list], [question, reformulation])
+        self.assertEqual(tutor.request.question, question)
+        self.assertIn(source, tutor.sources)
+        self.assertEqual((result.status, result.attempts, result.official_clause), ("answered", 2, source))
+        self.assertEqual(cached.origin, "exact_cache")
+
+    def test_unresolved_retry_asks_one_specific_question(self):
+        class Tutor:
+            def generate(self, request, references):
+                return GeneratedAnswer("insufficient", "", "", "", "приоритет на перекрестке",
+                                       "На перекрёстке есть регулировщик?")
+
+        result = GroundedAnswerService(Tutor()).answer(AnswerRequest("Кто первый?", 1))
+        self.assertEqual(result.status, "clarification")
+        self.assertEqual(result.attempts, 2)
+        self.assertIsNone(result.official_clause)
+        self.assertIn("регулировщик", result.short_answer)
+
     @override_settings(PDD_RETRIEVAL_MIN_SCORE=1.0)
     def test_study_questions_get_the_outline_even_without_a_matching_clause(self):
         self.make_opening_clause()
@@ -177,7 +217,7 @@ class OpenAIAnswerServiceTests(TestCase):
         self.assertEqual(result.attempts, 2)
         self.assertIn("Водитель обязан уступить", result.short_answer)
 
-    def test_insufficient_generation_falls_back_to_retrieved_source(self):
+    def test_insufficient_generation_does_not_present_rejected_source(self):
         client = FakeClient(
             {
                 "status": "insufficient",
@@ -190,9 +230,8 @@ class OpenAIAnswerServiceTests(TestCase):
             self.request
         )
 
-        self.assertEqual(result.status, "answered")
-        self.assertEqual(result.origin, "extractive")
-        self.assertIn("Водитель обязан уступить", result.short_answer)
+        self.assertEqual(result.status, "no_source")
+        self.assertIsNone(result.official_clause)
 
     def test_expands_parent_clause_with_sibling_subpoints(self):
         parent = LawReference.objects.create(

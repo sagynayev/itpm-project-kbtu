@@ -47,7 +47,7 @@ class LawReferenceSerializer(serializers.ModelSerializer):
 
 
 class AskQuestionSerializer(serializers.Serializer):
-    question = serializers.CharField(min_length=3, max_length=2000, trim_whitespace=True)
+    question = serializers.CharField(min_length=1, max_length=2000, trim_whitespace=True)
     thread_id = serializers.IntegerField(min_value=1, required=False)
 
 

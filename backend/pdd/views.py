@@ -3,7 +3,7 @@ import re
 from django.contrib.auth import authenticate
 from django.conf import settings
 from django.db import transaction
-from django.db.models import F, Max, Prefetch, Sum
+from django.db.models import F, Max, Prefetch, Q, Sum
 from django.db.models.functions import Coalesce
 from rest_framework.exceptions import NotFound
 from rest_framework import status
@@ -51,6 +51,10 @@ class PublicStatsAPIView(APIView):
                     embedded_source_hash=F("source_hash"),
                 ).count(),
                 "cache_entries": cache.count(),
+                "indexed_with_context_version": references.filter(
+                    embedding__isnull=False, embedding_model=settings.OPENAI_EMBEDDING_MODEL,
+                    embedded_source_hash=F("source_hash"),
+                ).exclude(embedding_context_hash="").count(),
                 "cache_hits": cache.aggregate(value=Sum("hit_count"))["value"] or 0,
                 "source": "ИПС Әділет",
                 "source_url": ADILET_URL,
@@ -154,12 +158,19 @@ class QuestionAPIView(APIView):
         threads = Question.objects.filter(user=request.user, thread__isnull=True)
         thread = None
         previous_questions = ()
+        previous_answer = ""
         if thread_id := serializer.validated_data.get("thread_id"):
             thread = threads.filter(pk=thread_id).first()
             if thread is None:
                 raise NotFound("Диалог не найден.")
+            last = Answer.objects.filter(
+                Q(question=thread) | Q(question__thread=thread),
+            ).exclude(status=Answer.Status.INFO).order_by("-question_id").first()
+            follow_up = info is None and (follow_up or bool(last and last.status == Answer.Status.CLARIFICATION))
             if follow_up:
                 previous_questions = _recent_questions(thread)
+                if last:
+                    previous_answer = (last.short_answer + " " + last.explanation).strip()[:650]
         profile, _ = LearnerProfile.objects.get_or_create(user=request.user)
 
         result = self.service_class().answer(
@@ -168,6 +179,7 @@ class QuestionAPIView(APIView):
                 user_id=request.user.id,
                 experience_level=profile.experience_level,
                 previous_questions=previous_questions,
+                previous_answer=previous_answer,
             )
         )
         with transaction.atomic():

@@ -184,10 +184,11 @@ function AnswerView({ item, token }) {
   const { answer, question } = item;
   async function rate(helpful) { setRated(helpful); try { await sendFeedback(token, answer.id, helpful); } catch { setRated(null); } }
 
-  if (answer.status === "info") return (
+  if (answer.status === "info" || answer.status === "clarification") return (
     <article className="answer-view">
       <div className="question-card"><small>Ваше сообщение</small><h2>{question}</h2></div>
       <section className="answer-card">
+        {answer.status === "clarification" && <small>Уточнение к вопросу</small>}
         <h3>{answer.short_answer}</h3>
         {answer.explanation && <p>{answer.explanation}</p>}
         <a className="study-action" href="#materials">Открыть материалы ПДД</a>
@@ -336,7 +337,7 @@ function Workspace({ session, onLogout, route, navigate, materials, initialQuest
 
   async function submitQuestion(value) {
     const current = value.trim();
-    if (current.length < 3 || busy || loadingThread) return;
+    if (!current.length || busy || loadingThread) return;
     setBusy(true);
     setError("");
     showView("chat");
@@ -437,7 +438,7 @@ function Workspace({ session, onLogout, route, navigate, materials, initialQuest
               {error && <p className="workspace-error" role="alert">{error}</p>}
               <form className="question-composer" onSubmit={(event) => { event.preventDefault(); submitQuestion(question); }}>
                 <div><label htmlFor="question-input">Ваш вопрос</label>
-                  <textarea id="question-input" ref={composer} rows="2" required minLength={3} maxLength={2000}
+                  <textarea id="question-input" ref={composer} rows="2" required minLength={1} maxLength={2000}
                     value={question} onChange={(event) => setQuestion(event.target.value)}
                     onKeyDown={(event) => {
                       if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -446,7 +447,7 @@ function Workspace({ session, onLogout, route, navigate, materials, initialQuest
                       }
                     }} placeholder={thread ? "Задайте уточняющий вопрос…" : "Например: что означает знак 2.5?"} />
                 </div>
-                <button disabled={busy || loadingThread || question.trim().length < 3}>{busy ? "Ищем…" : "Разобрать"}</button>
+                <button disabled={busy || loadingThread || !question.trim().length}>{busy ? "Ищем…" : "Разобрать"}</button>
                 <p><ShieldIcon /> Ответ строится по официальному источнику</p>
               </form>
             </div>}
