@@ -612,7 +612,13 @@ def _best_matches(
     if not matches:
         return []
     if include_weak_candidates:
-        return matches[:10]
+        # A rare term (e.g. a vehicle part) can have one precise literal match
+        # even when semantically similar passages fill the first page.
+        literal = sorted(matches, key=lambda item: -item.lexical_score)[:3]
+        unique = {item.reference.pk: item for item in matches[:8]}
+        for item in literal:
+            unique.setdefault(item.reference.pk, item)
+        return list(unique.values())
     threshold = _retrieval_threshold(query_embedding)
     if matches[0].score < threshold:
         return []

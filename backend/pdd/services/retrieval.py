@@ -314,6 +314,9 @@ def _search_terms(text: str) -> frozenset[str]:
         if len(word) <= 2 or word in STOP_WORDS:
             continue
         token = normalize_token(word)
+        # Preserve matches for short nouns such as «люк» / «люки» or «ряд» / «ряду».
+        if len(word) == 4 and word[-1] in "ыиуеая":
+            token = word[:-1]
         if word.startswith(("останавлив", "остановит", "остановил")):
             token = "остановк"
         elif word.startswith(("запрещ", "нельзя")):
@@ -378,6 +381,7 @@ def rank_references(question: str, references: Iterable[LawReference]) -> list[R
         for token in question_tokens
     }
     total_weight = sum(weights.values()) or 1
+    rare_terms = {term for term in question_tokens if 0 < document_frequency[term] <= max(1, corpus_size // 250)}
 
     matches: list[tuple[bool, float, RetrievalMatch]] = []
     for reference, title_tokens, document_tokens, context in prepared:
@@ -416,6 +420,8 @@ def rank_references(question: str, references: Iterable[LawReference]) -> list[R
                 definition = _defined_term_tokens(reference.text)
                 if definition and definition <= question_tokens:
                     score += 0.85
+        if rare_terms & overlap:
+            score += 0.38
         score += intent
         if PRIMARY_CLAUSE_RE.match(reference.text):
             score += 0.035
